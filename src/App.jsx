@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -29,6 +29,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
+import { readTasks, writeTasks } from '@/lib/tasks'
 import './App.css'
 
 const taskSchema = z.object({
@@ -376,8 +377,9 @@ function WorkspaceLayout({ children, title, description }) {
         <p className="sidebar-label">WORKSPACE</p>
         <nav className="workspace-nav" aria-label="Workspace navigation">
           <NavLink to="/dashboard" onClick={closeSidebar}><LayoutDashboard size={17} /> Overview</NavLink>
+          <NavLink to="/tasks" end onClick={closeSidebar}><ListTodo size={17} /> All tasks</NavLink>
           <NavLink to="/tasks/new" onClick={closeSidebar}><ListTodo size={17} /> Create a task</NavLink>
-          <a href="#team" onClick={closeSidebar}><UsersRound size={17} /> Team directory</a>
+          <Link to="/dashboard#team" onClick={closeSidebar}><UsersRound size={17} /> Team directory</Link>
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card"><CircleHelp size={17} /><div><strong>Need a hand?</strong><span>We’re here to help.</span></div></div>
@@ -403,7 +405,17 @@ function WorkspaceLayout({ children, title, description }) {
 function DashboardPage() {
   const [employees, setEmployees] = useState([])
   const [apiState, setApiState] = useState({ loading: true, error: '' })
-  const [tasks] = useState(() => JSON.parse(window.localStorage.getItem('pulseworks.tasks') ?? '[]'))
+  const [tasks] = useState(readTasks)
+  const weekStart = new Date()
+  weekStart.setHours(0, 0, 0, 0)
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
+  const weekEnd = new Date(weekStart)
+  weekEnd.setDate(weekEnd.getDate() + 7)
+  const dueThisWeek = tasks.filter((task) => {
+    if (task.status === 'Completed') return false
+    const dueDate = new Date(`${task.dueDate}T00:00:00`)
+    return !Number.isNaN(dueDate.getTime()) && dueDate >= weekStart && dueDate < weekEnd
+  }).length
 
   const loadEmployees = () => {
     setApiState({ loading: true, error: '' })
@@ -438,20 +450,20 @@ function DashboardPage() {
       <div className="stats-grid">
         <Card className="stat-card"><CardContent><span>Active tasks</span><strong>{tasks.filter((task) => task.status !== 'Completed').length.toString().padStart(2, '0')}</strong><small><span className="stat-trend">On track</span> across your workspace</small><div className="stat-icon stat-rose"><ListTodo size={19} /></div></CardContent></Card>
         <Card className="stat-card"><CardContent><span>Team members</span><strong>{apiState.loading ? '—' : employees.length.toString().padStart(2, '0')}</strong><small>{apiState.error ? 'Team data unavailable' : 'Connected and collaborating'}</small><div className="stat-icon stat-gold"><UsersRound size={19} /></div></CardContent></Card>
-        <Card className="stat-card"><CardContent><span>Due this week</span><strong>{tasks.filter((task) => task.status !== 'Completed').length.toString().padStart(2, '0')}</strong><small>Keep the momentum going</small><div className="stat-icon stat-peach"><CalendarDays size={19} /></div></CardContent></Card>
+        <Card className="stat-card"><CardContent><span>Due this week</span><strong>{dueThisWeek.toString().padStart(2, '0')}</strong><small>Keep the momentum going</small><div className="stat-icon stat-peach"><CalendarDays size={19} /></div></CardContent></Card>
       </div>
       <div className="dashboard-columns">
         <Card className="dashboard-card task-list-card">
           <CardContent>
-            <div className="card-heading"><div><span className="card-kicker">YOUR FOCUS</span><h3>Recent tasks</h3></div><Button className="button-light" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button></div>
+            <div className="card-heading"><div><span className="card-kicker">YOUR FOCUS</span><h3>Recent tasks</h3></div><div className="card-heading-actions"><Link className="view-all-link" to="/tasks">View all</Link><Button className="button-light" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button></div></div>
             {tasks.length ? (
               <div className="recent-task-list">
                 {tasks.slice(-4).reverse().map((task) => (
-                  <div className="recent-task" key={`${task.title}-${task.dueDate}`}>
+                  <Link className="recent-task" to={`/tasks/${task.id}`} key={task.id}>
                     <span className={`task-status-dot status-${task.status.toLowerCase().replace(' ', '-')}`} />
                     <div className="recent-task-main"><strong>{task.title}</strong><span>{task.employee} · Due {task.dueDate}</span></div>
                     <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>{task.priority}</span>
-                  </div>
+                  </Link>
                 ))}
               </div>
             ) : (
@@ -475,6 +487,216 @@ function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+    </WorkspaceLayout>
+  )
+}
+
+function TaskListPage() {
+  const [tasks] = useState(readTasks)
+  const [statusFilter, setStatusFilter] = useState('All statuses')
+  const [search, setSearch] = useState('')
+  const filteredTasks = tasks.filter((task) => {
+    const matchesStatus = statusFilter === 'All statuses' || task.status === statusFilter
+    const query = search.trim().toLowerCase()
+    const matchesSearch = !query || `${task.title} ${task.employee}`.toLowerCase().includes(query)
+    return matchesStatus && matchesSearch
+  }).reverse()
+
+  return (
+    <WorkspaceLayout title="All tasks" description="Keep every commitment visible, owned, and moving forward.">
+      <div className="task-list-toolbar">
+        <label className="task-search">
+          <span className="sr-only">Search tasks</span>
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title or teammate" />
+        </label>
+        <label className="task-filter">
+          <span className="sr-only">Filter tasks by status</span>
+          <select className="app-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <option>All statuses</option><option>Pending</option><option>In Progress</option><option>Completed</option>
+          </select>
+        </label>
+        <Button className="button-dark" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button>
+      </div>
+      {filteredTasks.length ? (
+        <div className="managed-task-list">
+          {filteredTasks.map((task) => (
+            <Card className="managed-task-card" key={task.id}>
+              <CardContent>
+                <span className={`task-status-dot status-${task.status.toLowerCase().replace(' ', '-')}`} />
+                <div className="managed-task-copy">
+                  <Link to={`/tasks/${task.id}`} className="managed-task-title">{task.title}</Link>
+                  <span>{task.employee} <span aria-hidden="true">·</span> Due {task.dueDate}</span>
+                </div>
+                <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>{task.priority}</span>
+                <span className={`status-pill status-pill-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span>
+                <Link className="managed-task-open" to={`/tasks/${task.id}`}>Details <ArrowRight size={14} /></Link>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <Card className="task-empty-state"><CardContent>
+          <span className="empty-icon"><ListTodo size={21} /></span>
+          <strong>{tasks.length ? 'No tasks match those filters.' : 'Your task list is ready for a first step.'}</strong>
+          <p>{tasks.length ? 'Try another search or status.' : 'Create a task to give your team a clear next step.'}</p>
+          {!tasks.length && <Button className="button-dark" render={<Link to="/tasks/new" />}>Create a task <ArrowRight size={15} /></Button>}
+        </CardContent></Card>
+      )}
+    </WorkspaceLayout>
+  )
+}
+
+function TaskDetailsPage() {
+  const { taskId } = useParams()
+  const [task] = useState(() => readTasks().find((item) => item.id === taskId))
+  const navigate = useNavigate()
+
+  const deleteTask = () => {
+    if (!window.confirm(`Delete “${task.title}”? This cannot be undone.`)) return
+    const remainingTasks = readTasks().filter((item) => item.id !== taskId)
+    writeTasks(remainingTasks)
+    navigate('/tasks')
+  }
+
+  if (!task) return <NotFoundPage />
+
+  return (
+    <WorkspaceLayout title="Task details" description="A clear view of the work, its owner, and what comes next.">
+      <div className="task-detail-actions">
+        <Link className="back-link-inline" to="/tasks">← All tasks</Link>
+        <div>
+          <Button className="button-light" render={<Link to={`/tasks/${task.id}/edit`} />}>Edit task</Button>
+          <Button className="button-delete" type="button" onClick={deleteTask}>Delete task</Button>
+        </div>
+      </div>
+      <Card className="task-detail-card">
+        <CardContent>
+          <div className="task-detail-heading">
+            <div>
+              <span className={`status-pill status-pill-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span>
+              <h2>{task.title}</h2>
+              <p>Created {new Date(task.createdAt).toLocaleDateString()}</p>
+            </div>
+            <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>{task.priority} priority</span>
+          </div>
+          <div className="task-detail-grid">
+            <section><span className="detail-label">Description</span><p className="task-description">{task.description}</p></section>
+            <section><span className="detail-label">Assigned employee</span><p>{task.employee}</p></section>
+            <section><span className="detail-label">Due date</span><p>{task.dueDate}</p></section>
+            <section><span className="detail-label">Task status</span><p>{task.status}</p></section>
+          </div>
+        </CardContent>
+      </Card>
+    </WorkspaceLayout>
+  )
+}
+
+function EditTaskPage() {
+  const { taskId } = useParams()
+  const navigate = useNavigate()
+  const [task] = useState(() => readTasks().find((item) => item.id === taskId))
+  const [employees, setEmployees] = useState([])
+  const [apiState, setApiState] = useState({ loading: true, error: '' })
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
+    resolver: zodResolver(taskSchema),
+    defaultValues: task ? {
+      title: task.title,
+      description: task.description,
+      employee: task.employee,
+      priority: task.priority,
+      dueDate: task.dueDate,
+      status: task.status,
+    } : undefined,
+  })
+
+  useEffect(() => {
+    let active = true
+    requestEmployees()
+      .then((data) => {
+        if (!active) return
+        setEmployees(data.slice(0, 10))
+        setApiState({ loading: false, error: '' })
+      })
+      .catch(() => {
+        if (active) setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' })
+      })
+    return () => { active = false }
+  }, [])
+
+  const loadEmployees = () => {
+    setApiState({ loading: true, error: '' })
+    requestEmployees()
+      .then((data) => {
+        setEmployees(data.slice(0, 10))
+        setApiState({ loading: false, error: '' })
+      })
+      .catch(() => setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' }))
+  }
+
+  const onSubmit = (values) => {
+    const updatedTask = { ...task, ...values, updatedAt: new Date().toISOString() }
+    writeTasks(readTasks().map((item) => item.id === taskId ? updatedTask : item))
+    console.info('Task updated:', updatedTask)
+    navigate(`/tasks/${taskId}`)
+  }
+
+  if (!task) return <NotFoundPage />
+
+  return (
+    <WorkspaceLayout title="Edit task" description="Update the details so everyone can keep moving with confidence.">
+      <Link className="back-link-inline task-edit-back" to={`/tasks/${taskId}`}>← Back to task</Link>
+      <Card className="task-form-card task-edit-card">
+        <CardContent>
+          <div className="task-form-intro"><span className="task-form-icon"><ListTodo size={19} /></span><div><h2>Update task details</h2><p>Changes are saved to this workspace.</p></div></div>
+          <form className="task-form" onSubmit={handleSubmit(onSubmit)} noValidate>
+            <div className="field-group">
+              <Label htmlFor="edit-task-title">Task title <span className="required-mark">*</span></Label>
+              <Input id="edit-task-title" aria-invalid={Boolean(errors.title)} {...register('title')} />
+              <FormError>{errors.title?.message}</FormError>
+            </div>
+            <div className="field-group">
+              <Label htmlFor="edit-task-description">Description <span className="required-mark">*</span></Label>
+              <textarea id="edit-task-description" className="app-textarea" rows={4} aria-invalid={Boolean(errors.description)} {...register('description')} />
+              <FormError>{errors.description?.message}</FormError>
+            </div>
+            <div className="field-group">
+              <Label htmlFor="edit-task-employee">Assigned employee <span className="required-mark">*</span></Label>
+              <select id="edit-task-employee" className="app-select" disabled={apiState.loading || Boolean(apiState.error)} aria-invalid={Boolean(errors.employee)} {...register('employee')}>
+                {!employees.some((employee) => employee.name === task.employee) && <option value={task.employee}>{task.employee}</option>}
+                <option value="">Select a teammate</option>
+                {employees.map((employee) => <option value={employee.name} key={employee.id}>{employee.name} · {employee.company.name}</option>)}
+              </select>
+              {apiState.error && <div className="api-inline-error" role="alert"><span>{apiState.error}</span><button type="button" onClick={loadEmployees}>Retry</button></div>}
+              <FormError>{errors.employee?.message}</FormError>
+            </div>
+            <div className="task-fields-row">
+              <div className="field-group">
+                <Label htmlFor="edit-task-priority">Priority <span className="required-mark">*</span></Label>
+                <select id="edit-task-priority" className="app-select" aria-invalid={Boolean(errors.priority)} {...register('priority')}>
+                  <option value="">Select priority</option><option>Low</option><option>Medium</option><option>High</option>
+                </select>
+                <FormError>{errors.priority?.message}</FormError>
+              </div>
+              <div className="field-group">
+                <Label htmlFor="edit-task-status">Task status <span className="required-mark">*</span></Label>
+                <select id="edit-task-status" className="app-select" aria-invalid={Boolean(errors.status)} {...register('status')}>
+                  <option value="">Select status</option><option>Pending</option><option>In Progress</option><option>Completed</option>
+                </select>
+                <FormError>{errors.status?.message}</FormError>
+              </div>
+            </div>
+            <div className="field-group task-date-group">
+              <Label htmlFor="edit-task-due-date">Due date <span className="required-mark">*</span></Label>
+              <Input id="edit-task-due-date" type="date" aria-invalid={Boolean(errors.dueDate)} {...register('dueDate')} />
+              <FormError>{errors.dueDate?.message}</FormError>
+            </div>
+            <div className="task-submit-row">
+              <Link className="back-link-inline" to={`/tasks/${taskId}`}>Cancel</Link>
+              <Button className="button-dark" type="submit" disabled={isSubmitting || apiState.loading}>Save changes <Check size={16} /></Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
     </WorkspaceLayout>
   )
 }
@@ -513,10 +735,10 @@ function TaskPage() {
   }, [])
 
   const onSubmit = (values) => {
-    const savedTasks = JSON.parse(window.localStorage.getItem('pulseworks.tasks') ?? '[]')
-    const submittedTask = { ...values, createdAt: new Date().toISOString() }
+    const savedTasks = readTasks()
+    const submittedTask = { ...values, id: globalThis.crypto.randomUUID(), createdAt: new Date().toISOString() }
     console.log('Task created:', submittedTask)
-    window.localStorage.setItem('pulseworks.tasks', JSON.stringify([...savedTasks, submittedTask]))
+    writeTasks([...savedTasks, submittedTask])
     navigate('/dashboard')
   }
 
@@ -607,7 +829,10 @@ function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/tasks" element={<TaskListPage />} />
         <Route path="/tasks/new" element={<TaskPage />} />
+        <Route path="/tasks/:taskId" element={<TaskDetailsPage />} />
+        <Route path="/tasks/:taskId/edit" element={<EditTaskPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>

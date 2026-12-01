@@ -1,16 +1,24 @@
-# React + Vite
+# Pulseworks AI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A laptop-focused team workspace prototype built with React, Vite, Tailwind CSS, and shadcn/ui-style components. The interface targets viewports at least 1024px wide; smaller screens use the desktop layout and may require horizontal scrolling.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```sh
+npm install
+npm run dev
+```
 
-## React Compiler
+Use `npm run build` to create a production build and `npm run lint` to run ESLint.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Pages
 
-## Expanding the ESLint configuration
+- `/` — landing page
+- `/login`, `/register`, `/forgot-password` — account flows
+- `/dashboard` — workspace overview and team preview
+- `/tasks` — searchable and filterable task list
+- `/tasks/new` — create a task
+- `/tasks/:taskId` — task details and deletion
+- `/tasks/:taskId/edit` — edit task details
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Task forms use React Hook Form and Zod validation. Tasks are stored in browser local storage and successful create/update submissions are logged to the browser console. The team directory is a sample Axios integration with JSONPlaceholder; it is not connected to a production backend.
