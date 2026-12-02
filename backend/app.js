@@ -1,7 +1,8 @@
 const express = require('express')
 const corsMiddleware = require('./config/corsConfig')
 const helmetMiddleware = require('./config/helmetConfig')
-const employeeRoutes = require('./routes/employeeRoutes')
+const authRoutes = require('./routes/authRoutes')
+const taskRoutes = require('./routes/taskRoutes')
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler')
 
 function createApp() {
@@ -14,11 +15,16 @@ function createApp() {
   app.get('/', (_req, res) => {
     res.json({
       message: 'Pulseworks API is running.',
-      employees: '/api/employees',
+      auth: '/api/auth',
+      tasks: '/api/tasks',
     })
   })
 
-  app.use('/api/employees', employeeRoutes)
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' })
+  })
+  app.use('/api/auth', authRoutes)
+  app.use('/api/tasks', taskRoutes)
   app.use(notFoundHandler)
   app.use(errorHandler)
 

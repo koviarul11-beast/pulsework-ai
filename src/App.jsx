@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -29,13 +29,13 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
-import { readTasks, writeTasks } from '@/lib/tasks'
+import { createTask, deleteTask, getTask, getTasks, updateTask } from '@/lib/tasks'
 import './App.css'
 
 const taskSchema = z.object({
   title: z.string().trim().min(3, 'Use at least 3 characters for the task title.'),
   description: z.string().trim().min(1, 'Add a short task description.'),
-  employee: z.string().min(1, 'Choose an employee.'),
+  assignee: z.string().trim().min(1, 'Enter who this task is assigned to.'),
   priority: z.enum(['Low', 'Medium', 'High'], { error: 'Choose a priority.' }),
   dueDate: z.string().min(1, 'Choose a due date.').refine(
     (value) => !Number.isNaN(Date.parse(value)),
@@ -45,12 +45,13 @@ const taskSchema = z.object({
 })
 
 const loginSchema = z.object({
-  email: z.email({ error: 'Enter a valid email address.' }),
+  username: z.string().trim().min(3, 'Enter your username.'),
   password: z.string().min(8, 'Password must be at least 8 characters.'),
 })
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Enter your full name.'),
+  username: z.string().trim().min(3, 'Username must be at least 3 characters.').max(30, 'Username must be 30 characters or fewer.').regex(/^[a-zA-Z0-9._-]+$/, 'Use only letters, numbers, dots, underscores, or hyphens.'),
   email: z.email({ error: 'Enter a valid email address.' }),
   password: z.string().min(8, 'Use at least 8 characters.'),
   confirmPassword: z.string().min(1, 'Confirm your password.'),
@@ -58,8 +59,6 @@ const registerSchema = z.object({
   path: ['confirmPassword'],
   message: 'Passwords do not match.',
 })
-
-const requestEmployees = () => api.get('/users').then(({ data }) => data)
 
 const featureItems = [
   {
@@ -259,29 +258,37 @@ function FormError({ children }) {
 function LoginPage() {
   const navigate = useNavigate()
   const [message, setMessage] = useState('')
+  const [authError, setAuthError] = useState('')
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(loginSchema),
   })
 
-  const onSubmit = (values) => {
-    console.info('Login form submitted', { email: values.email })
-    setMessage('You’re signed in. Your workspace is ready.')
-    window.setTimeout(() => navigate('/dashboard'), 700)
+  const onSubmit = async (values) => {
+    setAuthError('')
+    try {
+      const { data } = await api.post('/auth/login', values)
+      window.sessionStorage.setItem('pulseworks.authToken', data.token)
+      setMessage('You’re signed in. Your workspace is ready.')
+      navigate('/dashboard', { replace: true })
+    } catch (error) {
+      setAuthError(error.response?.data?.error || 'Sign in failed. Check your connection and try again.')
+    }
   }
 
   return (
     <AuthLayout mode="login" heading={<>A better way to<br />move work forward.</>} description="A focused home for your people, projects, and next great ideas.">
       <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
         <div className="field-group">
-          <Label htmlFor="login-email">Email address</Label>
-          <div className="input-with-icon"><Mail size={17} /><Input id="login-email" type="email" placeholder="you@company.com" autoComplete="email" aria-invalid={Boolean(errors.email)} {...register('email')} /></div>
-          <FormError>{errors.email?.message}</FormError>
+          <Label htmlFor="login-username">Username</Label>
+          <div className="input-with-icon"><Mail size={17} /><Input id="login-username" placeholder="Your username" autoComplete="username" aria-invalid={Boolean(errors.username)} {...register('username')} /></div>
+          <FormError>{errors.username?.message}</FormError>
         </div>
         <div className="field-group">
           <div className="field-label-row"><Label htmlFor="login-password">Password</Label><Link to="/forgot-password">Forgot password?</Link></div>
           <div className="input-with-icon"><LockKeyhole size={17} /><Input id="login-password" type="password" placeholder="Enter your password" autoComplete="current-password" aria-invalid={Boolean(errors.password)} {...register('password')} /></div>
           <FormError>{errors.password?.message}</FormError>
         </div>
+        {authError && <p className="field-error" role="alert">{authError}</p>}
         {message && <p className="form-success" role="status">{message}</p>}
         <Button className="auth-submit" type="submit" disabled={isSubmitting}>Sign in <ArrowRight size={16} /></Button>
       </form>
@@ -291,15 +298,25 @@ function LoginPage() {
 
 function RegisterPage() {
   const navigate = useNavigate()
-  const [message, setMessage] = useState('')
+  const [authError, setAuthError] = useState('')
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(registerSchema),
   })
 
-  const onSubmit = ({ name, email }) => {
-    console.info('Registration form submitted', { name, email })
-    setMessage('Your account is ready. Sign in to continue.')
-    window.setTimeout(() => navigate('/login'), 900)
+  const onSubmit = async (values) => {
+    setAuthError('')
+    try {
+      const { data } = await api.post('/auth/register', {
+        name: values.name,
+        username: values.username,
+        email: values.email,
+        password: values.password,
+      })
+      window.sessionStorage.setItem('pulseworks.authToken', data.token)
+      navigate('/dashboard', { replace: true })
+    } catch (error) {
+      setAuthError(error.response?.data?.error || 'Your account could not be created. Check your connection and try again.')
+    }
   }
 
   return (
@@ -307,8 +324,13 @@ function RegisterPage() {
       <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
         <div className="field-group">
           <Label htmlFor="register-name">Full name</Label>
-          <Input id="register-name" placeholder="Jordan Lee" autoComplete="name" aria-invalid={Boolean(errors.name)} {...register('name')} />
+          <Input id="register-name" placeholder="Your name" autoComplete="name" aria-invalid={Boolean(errors.name)} {...register('name')} />
           <FormError>{errors.name?.message}</FormError>
+        </div>
+        <div className="field-group">
+          <Label htmlFor="register-username">Username</Label>
+          <Input id="register-username" placeholder="Choose a username" autoComplete="username" aria-invalid={Boolean(errors.username)} {...register('username')} />
+          <FormError>{errors.username?.message}</FormError>
         </div>
         <div className="field-group">
           <Label htmlFor="register-email">Email address</Label>
@@ -327,7 +349,7 @@ function RegisterPage() {
             <FormError>{errors.confirmPassword?.message}</FormError>
           </div>
         </div>
-        {message && <p className="form-success" role="status">{message}</p>}
+        {authError && <p className="field-error" role="alert">{authError}</p>}
         <Button className="auth-submit" type="submit" disabled={isSubmitting}>Create account <ArrowRight size={16} /></Button>
         <p className="terms-note">By creating an account, you agree to keep things thoughtful and respectful.</p>
       </form>
@@ -369,7 +391,12 @@ function ForgotPasswordPage() {
 
 function WorkspaceLayout({ children, title, description }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const navigate = useNavigate()
   const closeSidebar = () => setSidebarOpen(false)
+  const signOut = () => {
+    window.sessionStorage.removeItem('pulseworks.authToken')
+    navigate('/login', { replace: true })
+  }
   return (
     <main className="workspace">
       <aside className={`workspace-sidebar ${sidebarOpen ? 'workspace-sidebar-open' : ''}`}>
@@ -379,11 +406,11 @@ function WorkspaceLayout({ children, title, description }) {
           <NavLink to="/dashboard" onClick={closeSidebar}><LayoutDashboard size={17} /> Overview</NavLink>
           <NavLink to="/tasks" end onClick={closeSidebar}><ListTodo size={17} /> All tasks</NavLink>
           <NavLink to="/tasks/new" onClick={closeSidebar}><ListTodo size={17} /> Create a task</NavLink>
-          <Link to="/dashboard#team" onClick={closeSidebar}><UsersRound size={17} /> Team directory</Link>
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card"><CircleHelp size={17} /><div><strong>Need a hand?</strong><span>We’re here to help.</span></div></div>
           <Link to="/" className="sidebar-home">← Back to Pulseworks</Link>
+          <button type="button" className="sidebar-home sidebar-signout" onClick={signOut}>Sign out</button>
         </div>
       </aside>
       {sidebarOpen && <button className="sidebar-backdrop" onClick={closeSidebar} aria-label="Close menu" />}
@@ -391,7 +418,7 @@ function WorkspaceLayout({ children, title, description }) {
         <header className="workspace-topbar">
           <button type="button" className="workspace-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={20} /></button>
           <div className="workspace-breadcrumb"><span>Workspace</span><span>/</span><strong>{title}</strong></div>
-          <div className="user-avatar" aria-label="Account menu">JL</div>
+          <div className="user-avatar" aria-label="Account menu">PW</div>
         </header>
         <div className="workspace-content">
           <div className="workspace-page-heading"><div><p className="eyebrow"><span className="eyebrow-line" /> YOUR TEAM, IN SYNC</p><h1>{title}</h1><p>{description}</p></div></div>
@@ -403,9 +430,8 @@ function WorkspaceLayout({ children, title, description }) {
 }
 
 function DashboardPage() {
-  const [employees, setEmployees] = useState([])
-  const [apiState, setApiState] = useState({ loading: true, error: '' })
-  const [tasks] = useState(readTasks)
+  const [tasks, setTasks] = useState([])
+  const [taskError, setTaskError] = useState('')
   const weekStart = new Date()
   weekStart.setHours(0, 0, 0, 0)
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
@@ -417,26 +443,14 @@ function DashboardPage() {
     return !Number.isNaN(dueDate.getTime()) && dueDate >= weekStart && dueDate < weekEnd
   }).length
 
-  const loadEmployees = () => {
-    setApiState({ loading: true, error: '' })
-    requestEmployees()
-      .then((data) => {
-        setEmployees(data.slice(0, 4))
-        setApiState({ loading: false, error: '' })
-      })
-      .catch(() => setApiState({ loading: false, error: 'We couldn’t load your team right now. Check your connection and try again.' }))
-  }
-
   useEffect(() => {
     let active = true
-    requestEmployees()
+    getTasks()
       .then((data) => {
-        if (!active) return
-        setEmployees(data.slice(0, 4))
-        setApiState({ loading: false, error: '' })
+        if (active) setTasks(data)
       })
       .catch(() => {
-        if (active) setApiState({ loading: false, error: 'We couldn’t load your team right now. Check your connection and try again.' })
+        if (active) setTaskError('Tasks could not be loaded. Check your connection and try again.')
       })
     return () => { active = false }
   }, [])
@@ -444,24 +458,24 @@ function DashboardPage() {
   return (
     <WorkspaceLayout title="Overview" description="A little clarity for everything you’re moving forward.">
       <div className="dashboard-welcome">
-        <div><span className="welcome-label">MONDAY, LET’S MAKE IT COUNT</span><h2>Good morning, Jordan.</h2><p>Here’s what’s happening across your team today.</p></div>
+        <div><span className="welcome-label">MONDAY, LET’S MAKE IT COUNT</span><h2>Good morning.</h2><p>Here’s what’s happening across your workspace today.</p></div>
         <div className="welcome-icon"><Command size={24} /></div>
       </div>
       <div className="stats-grid">
         <Card className="stat-card"><CardContent><span>Active tasks</span><strong>{tasks.filter((task) => task.status !== 'Completed').length.toString().padStart(2, '0')}</strong><small><span className="stat-trend">On track</span> across your workspace</small><div className="stat-icon stat-rose"><ListTodo size={19} /></div></CardContent></Card>
-        <Card className="stat-card"><CardContent><span>Team members</span><strong>{apiState.loading ? '—' : employees.length.toString().padStart(2, '0')}</strong><small>{apiState.error ? 'Team data unavailable' : 'Connected and collaborating'}</small><div className="stat-icon stat-gold"><UsersRound size={19} /></div></CardContent></Card>
+        <Card className="stat-card"><CardContent><span>Completed tasks</span><strong>{tasks.filter((task) => task.status === 'Completed').length.toString().padStart(2, '0')}</strong><small>Every finish moves work forward</small><div className="stat-icon stat-gold"><CheckCircle2 size={19} /></div></CardContent></Card>
         <Card className="stat-card"><CardContent><span>Due this week</span><strong>{dueThisWeek.toString().padStart(2, '0')}</strong><small>Keep the momentum going</small><div className="stat-icon stat-peach"><CalendarDays size={19} /></div></CardContent></Card>
       </div>
       <div className="dashboard-columns">
         <Card className="dashboard-card task-list-card">
           <CardContent>
             <div className="card-heading"><div><span className="card-kicker">YOUR FOCUS</span><h3>Recent tasks</h3></div><div className="card-heading-actions"><Link className="view-all-link" to="/tasks">View all</Link><Button className="button-light" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button></div></div>
-            {tasks.length ? (
+            {taskError ? <p className="api-feedback" role="alert">{taskError}</p> : tasks.length ? (
               <div className="recent-task-list">
                 {tasks.slice(-4).reverse().map((task) => (
                   <Link className="recent-task" to={`/tasks/${task.id}`} key={task.id}>
                     <span className={`task-status-dot status-${task.status.toLowerCase().replace(' ', '-')}`} />
-                    <div className="recent-task-main"><strong>{task.title}</strong><span>{task.employee} · Due {task.dueDate}</span></div>
+                    <div className="recent-task-main"><strong>{task.title}</strong><span>{task.assignee} · Due {task.dueDate}</span></div>
                     <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>{task.priority}</span>
                   </Link>
                 ))}
@@ -471,34 +485,33 @@ function DashboardPage() {
             )}
           </CardContent>
         </Card>
-        <Card className="dashboard-card team-card" id="team">
-          <CardContent>
-            <div className="card-heading"><div><span className="card-kicker">THE PEOPLE BEHIND IT</span><h3>Your team</h3></div><UsersRound size={18} className="team-heading-icon" /></div>
-            {apiState.loading ? <p className="api-feedback">Loading team members…</p> : apiState.error ? (
-              <div className="api-error" role="alert"><p>{apiState.error}</p><button type="button" onClick={loadEmployees}>Try again</button></div>
-            ) : (
-              <ul className="team-list">
-                {employees.map((employee, index) => (
-                  <li key={employee.id}><span className={`employee-avatar employee-avatar-${index}`}>{employee.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><span><strong>{employee.name}</strong><small>{employee.company.name}</small></span><span className="member-status"><span /> Active</span></li>
-                ))}
-              </ul>
-            )}
-            <p className="api-source-note">Team preview · powered by a sample directory</p>
-          </CardContent>
-        </Card>
       </div>
     </WorkspaceLayout>
   )
 }
 
 function TaskListPage() {
-  const [tasks] = useState(readTasks)
+  const [tasks, setTasks] = useState([])
+  const [taskState, setTaskState] = useState({ loading: true, error: '' })
   const [statusFilter, setStatusFilter] = useState('All statuses')
   const [search, setSearch] = useState('')
+  useEffect(() => {
+    let active = true
+    getTasks()
+      .then((data) => {
+        if (!active) return
+        setTasks(data)
+        setTaskState({ loading: false, error: '' })
+      })
+      .catch(() => {
+        if (active) setTaskState({ loading: false, error: 'Tasks could not be loaded. Check your connection and try again.' })
+      })
+    return () => { active = false }
+  }, [])
   const filteredTasks = tasks.filter((task) => {
     const matchesStatus = statusFilter === 'All statuses' || task.status === statusFilter
     const query = search.trim().toLowerCase()
-    const matchesSearch = !query || `${task.title} ${task.employee}`.toLowerCase().includes(query)
+    const matchesSearch = !query || `${task.title} ${task.assignee}`.toLowerCase().includes(query)
     return matchesStatus && matchesSearch
   }).reverse()
 
@@ -507,7 +520,7 @@ function TaskListPage() {
       <div className="task-list-toolbar">
         <label className="task-search">
           <span className="sr-only">Search tasks</span>
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title or teammate" />
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title or assignee" />
         </label>
         <label className="task-filter">
           <span className="sr-only">Filter tasks by status</span>
@@ -517,7 +530,7 @@ function TaskListPage() {
         </label>
         <Button className="button-dark" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button>
       </div>
-      {filteredTasks.length ? (
+      {taskState.loading ? <p className="api-feedback">Loading tasks…</p> : taskState.error ? <p className="api-feedback" role="alert">{taskState.error}</p> : filteredTasks.length ? (
         <div className="managed-task-list">
           {filteredTasks.map((task) => (
             <Card className="managed-task-card" key={task.id}>
@@ -525,7 +538,7 @@ function TaskListPage() {
                 <span className={`task-status-dot status-${task.status.toLowerCase().replace(' ', '-')}`} />
                 <div className="managed-task-copy">
                   <Link to={`/tasks/${task.id}`} className="managed-task-title">{task.title}</Link>
-                  <span>{task.employee} <span aria-hidden="true">·</span> Due {task.dueDate}</span>
+                  <span>{task.assignee} <span aria-hidden="true">·</span> Due {task.dueDate}</span>
                 </div>
                 <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>{task.priority}</span>
                 <span className={`status-pill status-pill-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span>
@@ -548,16 +561,35 @@ function TaskListPage() {
 
 function TaskDetailsPage() {
   const { taskId } = useParams()
-  const [task] = useState(() => readTasks().find((item) => item.id === taskId))
+  const [task, setTask] = useState(null)
+  const [taskState, setTaskState] = useState({ loading: true, error: '' })
   const navigate = useNavigate()
 
-  const deleteTask = () => {
+  useEffect(() => {
+    let active = true
+    getTask(taskId)
+      .then((data) => {
+        if (!active) return
+        setTask(data)
+        setTaskState({ loading: false, error: '' })
+      })
+      .catch(() => {
+        if (active) setTaskState({ loading: false, error: 'This task could not be loaded. Check your connection and try again.' })
+      })
+    return () => { active = false }
+  }, [taskId])
+
+  const handleDeleteTask = async () => {
     if (!window.confirm(`Delete “${task.title}”? This cannot be undone.`)) return
-    const remainingTasks = readTasks().filter((item) => item.id !== taskId)
-    writeTasks(remainingTasks)
-    navigate('/tasks')
+    try {
+      await deleteTask(taskId)
+      navigate('/tasks')
+    } catch {
+      setTaskState({ loading: false, error: 'The task could not be deleted. Check your connection and try again.' })
+    }
   }
 
+  if (taskState.loading) return <WorkspaceLayout title="Task details" description=""><p className="api-feedback">Loading task…</p></WorkspaceLayout>
   if (!task) return <NotFoundPage />
 
   return (
@@ -566,9 +598,10 @@ function TaskDetailsPage() {
         <Link className="back-link-inline" to="/tasks">← All tasks</Link>
         <div>
           <Button className="button-light" render={<Link to={`/tasks/${task.id}/edit`} />}>Edit task</Button>
-          <Button className="button-delete" type="button" onClick={deleteTask}>Delete task</Button>
+          <Button className="button-delete" type="button" onClick={handleDeleteTask}>Delete task</Button>
         </div>
       </div>
+      {taskState.error && <p className="api-feedback" role="alert">{taskState.error}</p>}
       <Card className="task-detail-card">
         <CardContent>
           <div className="task-detail-heading">
@@ -581,7 +614,7 @@ function TaskDetailsPage() {
           </div>
           <div className="task-detail-grid">
             <section><span className="detail-label">Description</span><p className="task-description">{task.description}</p></section>
-            <section><span className="detail-label">Assigned employee</span><p>{task.employee}</p></section>
+            <section><span className="detail-label">Assigned to</span><p>{task.assignee}</p></section>
             <section><span className="detail-label">Due date</span><p>{task.dueDate}</p></section>
             <section><span className="detail-label">Task status</span><p>{task.status}</p></section>
           </div>
@@ -594,52 +627,44 @@ function TaskDetailsPage() {
 function EditTaskPage() {
   const { taskId } = useParams()
   const navigate = useNavigate()
-  const [task] = useState(() => readTasks().find((item) => item.id === taskId))
-  const [employees, setEmployees] = useState([])
-  const [apiState, setApiState] = useState({ loading: true, error: '' })
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
+  const [task, setTask] = useState(null)
+  const [taskState, setTaskState] = useState({ loading: true, error: '' })
+  const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(taskSchema),
-    defaultValues: task ? {
-      title: task.title,
-      description: task.description,
-      employee: task.employee,
-      priority: task.priority,
-      dueDate: task.dueDate,
-      status: task.status,
-    } : undefined,
   })
 
   useEffect(() => {
     let active = true
-    requestEmployees()
+    getTask(taskId)
       .then((data) => {
         if (!active) return
-        setEmployees(data.slice(0, 10))
-        setApiState({ loading: false, error: '' })
+        setTask(data)
+        reset({
+          title: data.title,
+          description: data.description,
+          assignee: data.assignee,
+          priority: data.priority,
+          dueDate: data.dueDate,
+          status: data.status,
+        })
+        setTaskState({ loading: false, error: '' })
       })
       .catch(() => {
-        if (active) setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' })
+        if (active) setTaskState({ loading: false, error: 'This task could not be loaded. Check your connection and try again.' })
       })
     return () => { active = false }
-  }, [])
+  }, [taskId, reset])
 
-  const loadEmployees = () => {
-    setApiState({ loading: true, error: '' })
-    requestEmployees()
-      .then((data) => {
-        setEmployees(data.slice(0, 10))
-        setApiState({ loading: false, error: '' })
-      })
-      .catch(() => setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' }))
+  const onSubmit = async (values) => {
+    try {
+      await updateTask(taskId, values)
+      navigate(`/tasks/${taskId}`)
+    } catch {
+      setTaskState({ loading: false, error: 'Changes could not be saved. Check your connection and try again.' })
+    }
   }
 
-  const onSubmit = (values) => {
-    const updatedTask = { ...task, ...values, updatedAt: new Date().toISOString() }
-    writeTasks(readTasks().map((item) => item.id === taskId ? updatedTask : item))
-    console.info('Task updated:', updatedTask)
-    navigate(`/tasks/${taskId}`)
-  }
-
+  if (taskState.loading) return <WorkspaceLayout title="Edit task" description=""><p className="api-feedback">Loading task…</p></WorkspaceLayout>
   if (!task) return <NotFoundPage />
 
   return (
@@ -648,6 +673,7 @@ function EditTaskPage() {
       <Card className="task-form-card task-edit-card">
         <CardContent>
           <div className="task-form-intro"><span className="task-form-icon"><ListTodo size={19} /></span><div><h2>Update task details</h2><p>Changes are saved to this workspace.</p></div></div>
+          {taskState.error && <p className="api-feedback" role="alert">{taskState.error}</p>}
           <form className="task-form" onSubmit={handleSubmit(onSubmit)} noValidate>
             <div className="field-group">
               <Label htmlFor="edit-task-title">Task title <span className="required-mark">*</span></Label>
@@ -660,14 +686,9 @@ function EditTaskPage() {
               <FormError>{errors.description?.message}</FormError>
             </div>
             <div className="field-group">
-              <Label htmlFor="edit-task-employee">Assigned employee <span className="required-mark">*</span></Label>
-              <select id="edit-task-employee" className="app-select" disabled={apiState.loading || Boolean(apiState.error)} aria-invalid={Boolean(errors.employee)} {...register('employee')}>
-                {!employees.some((employee) => employee.name === task.employee) && <option value={task.employee}>{task.employee}</option>}
-                <option value="">Select a teammate</option>
-                {employees.map((employee) => <option value={employee.name} key={employee.id}>{employee.name} · {employee.company.name}</option>)}
-              </select>
-              {apiState.error && <div className="api-inline-error" role="alert"><span>{apiState.error}</span><button type="button" onClick={loadEmployees}>Retry</button></div>}
-              <FormError>{errors.employee?.message}</FormError>
+              <Label htmlFor="edit-task-assignee">Assigned to <span className="required-mark">*</span></Label>
+              <Input id="edit-task-assignee" placeholder="Enter a name or team" aria-invalid={Boolean(errors.assignee)} {...register('assignee')} />
+              <FormError>{errors.assignee?.message}</FormError>
             </div>
             <div className="task-fields-row">
               <div className="field-group">
@@ -692,7 +713,7 @@ function EditTaskPage() {
             </div>
             <div className="task-submit-row">
               <Link className="back-link-inline" to={`/tasks/${taskId}`}>Cancel</Link>
-              <Button className="button-dark" type="submit" disabled={isSubmitting || apiState.loading}>Save changes <Check size={16} /></Button>
+              <Button className="button-dark" type="submit" disabled={isSubmitting}>Save changes <Check size={16} /></Button>
             </div>
           </form>
         </CardContent>
@@ -703,43 +724,20 @@ function EditTaskPage() {
 
 function TaskPage() {
   const navigate = useNavigate()
-  const [employees, setEmployees] = useState([])
-  const [apiState, setApiState] = useState({ loading: true, error: '' })
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(taskSchema),
-    defaultValues: { title: '', description: '', employee: '', priority: '', dueDate: '', status: '' },
+    defaultValues: { title: '', description: '', assignee: '', priority: '', dueDate: '', status: '' },
   })
 
-  const loadEmployees = () => {
-    setApiState({ loading: true, error: '' })
-    requestEmployees()
-      .then((data) => {
-        setEmployees(data.slice(0, 10))
-        setApiState({ loading: false, error: '' })
-      })
-      .catch(() => setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' }))
-  }
-
-  useEffect(() => {
-    let active = true
-    requestEmployees()
-      .then((data) => {
-        if (!active) return
-        setEmployees(data.slice(0, 10))
-        setApiState({ loading: false, error: '' })
-      })
-      .catch(() => {
-        if (active) setApiState({ loading: false, error: 'Employee options could not be loaded. Check your connection and retry.' })
-      })
-    return () => { active = false }
-  }, [])
-
-  const onSubmit = (values) => {
-    const savedTasks = readTasks()
-    const submittedTask = { ...values, id: globalThis.crypto.randomUUID(), createdAt: new Date().toISOString() }
-    console.log('Task created:', submittedTask)
-    writeTasks([...savedTasks, submittedTask])
-    navigate('/dashboard')
+  const [submitError, setSubmitError] = useState('')
+  const onSubmit = async (values) => {
+    setSubmitError('')
+    try {
+      await createTask(values)
+      navigate('/dashboard')
+    } catch {
+      setSubmitError('The task could not be created. Check your connection and try again.')
+    }
   }
 
   return (
@@ -760,13 +758,9 @@ function TaskPage() {
                 <FormError>{errors.description?.message}</FormError>
               </div>
               <div className="field-group">
-                <Label htmlFor="task-employee">Assigned employee <span className="required-mark">*</span></Label>
-                <select id="task-employee" className="app-select" disabled={apiState.loading || Boolean(apiState.error)} aria-invalid={Boolean(errors.employee)} {...register('employee')}>
-                  <option value="">{apiState.loading ? 'Loading people…' : 'Select a teammate'}</option>
-                  {employees.map((employee) => <option value={employee.name} key={employee.id}>{employee.name} · {employee.company.name}</option>)}
-                </select>
-                {apiState.error && <div className="api-inline-error" role="alert"><span>{apiState.error}</span><button type="button" onClick={loadEmployees}>Retry</button></div>}
-                <FormError>{errors.employee?.message}</FormError>
+                <Label htmlFor="task-assignee">Assigned to <span className="required-mark">*</span></Label>
+                <Input id="task-assignee" placeholder="Enter a name or team" aria-invalid={Boolean(errors.assignee)} {...register('assignee')} />
+                <FormError>{errors.assignee?.message}</FormError>
               </div>
               <div className="task-fields-row">
                 <div className="field-group">
@@ -791,10 +785,11 @@ function TaskPage() {
               </div>
               <div className="task-submit-row">
                 <span>All fields are required</span>
-                <Button className="button-dark" type="submit" disabled={isSubmitting || apiState.loading || Boolean(apiState.error)}>
+                <Button className="button-dark" type="submit" disabled={isSubmitting}>
                   Create task <ArrowRight size={16} />
                 </Button>
               </div>
+              {submitError && <p className="api-feedback" role="alert">{submitError}</p>}
             </form>
           </CardContent>
         </Card>
@@ -820,6 +815,12 @@ function NotFoundPage() {
   return <main className="not-found"><Brand /><p className="eyebrow">NOT QUITE THE RIGHT PLACE</p><h1>This page took a wrong turn.</h1><Link className="text-link" to="/">Back to the home page <ArrowRight size={16} /></Link></main>
 }
 
+function RequireAuth({ children }) {
+  return window.sessionStorage.getItem('pulseworks.authToken')
+    ? children
+    : <Navigate to="/login" replace />
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -828,11 +829,11 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/tasks" element={<TaskListPage />} />
-        <Route path="/tasks/new" element={<TaskPage />} />
-        <Route path="/tasks/:taskId" element={<TaskDetailsPage />} />
-        <Route path="/tasks/:taskId/edit" element={<EditTaskPage />} />
+        <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+        <Route path="/tasks" element={<RequireAuth><TaskListPage /></RequireAuth>} />
+        <Route path="/tasks/new" element={<RequireAuth><TaskPage /></RequireAuth>} />
+        <Route path="/tasks/:taskId" element={<RequireAuth><TaskDetailsPage /></RequireAuth>} />
+        <Route path="/tasks/:taskId/edit" element={<RequireAuth><EditTaskPage /></RequireAuth>} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>

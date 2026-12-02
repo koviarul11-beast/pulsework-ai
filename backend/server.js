@@ -1,22 +1,16 @@
 require("dotenv").config();
 
-const express = require("express");
-const cors = require("cors");
-const app = express();
-
-const employeeRoutes = require("./routes/employeeRoutes");
+const createApp = require("./app");
 const connectDB = require("./config/dbConfig");
+const { getJwtSecret } = require("./config/authConfig");
 
-const port = process.env.PORT || 3000;
-
-app.use(cors({ origin: process.env.FRONTEND_ORIGIN || "http://localhost:5173" }));
-app.use(express.json());
-
-app.use("/api/employees", employeeRoutes);
+const port = Number(process.env.PORT) || 5000;
 
 async function startServer() {
+    getJwtSecret();
     await connectDB();
 
+    const app = createApp();
     app.listen(port, () => {
         console.log(`Server is running on http://localhost:${port}`);
     });

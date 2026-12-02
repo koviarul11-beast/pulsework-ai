@@ -1,0 +1,46 @@
+# Pulseworks Backend
+
+Express REST API for the Pulseworks AI workspace. Tasks are stored in MongoDB and can be assigned to any free-text name or group.
+
+## Setup
+
+```sh
+npm install
+```
+
+Copy `.env.example` to `.env`. Set `JWT_SECRET` to a random secret of at least 32 characters, for example by running `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. `MONGO_URI` can point to a local MongoDB instance or an Atlas connection string. `FRONTEND_ORIGIN` must be the exact origin of the authorized frontend (for example `http://localhost:5173`).
+
+On successful startup, the terminal prints the connected database and API URL. If MongoDB is unavailable or the URI is invalid, the server reports the connection error and does not start listening.
+
+## Run and test
+
+```sh
+npm start
+npm test
+```
+
+The default API URL is `http://localhost:5000`. The frontend runs at `http://localhost:5173`.
+
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Health check |
+| POST | `/api/auth/register` | Create an account with name, username, email, and password |
+| POST | `/api/auth/login` | Sign in with username and password |
+
+Task endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/tasks` | List tasks |
+| GET | `/api/tasks/:id` | Get one task |
+| POST | `/api/tasks` | Create a task |
+| PUT | `/api/tasks/:id` | Replace a task |
+| DELETE | `/api/tasks/:id` | Delete a task |
+
+Tasks require `title`, `description`, `assignee` (free text), `priority` (`Low`, `Medium`, `High`), `dueDate` (`YYYY-MM-DD`), and `status` (`Pending`, `In Progress`, `Completed`).
+
+Task endpoints require the bearer token returned by registration or login. Tasks are scoped to their creating account. Passwords are stored as bcrypt hashes and never returned by the API; JWTs expire after seven days.
+
+Helmet security headers are enabled for all responses. CORS permits only the configured frontend origin and the GET, POST, PUT, and DELETE methods. Browser preflight requests are handled by the CORS middleware.

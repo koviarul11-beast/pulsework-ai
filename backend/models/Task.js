@@ -1,0 +1,24 @@
+const mongoose = require('mongoose')
+
+const taskSchema = new mongoose.Schema({
+  title: { type: String, required: true, trim: true, minlength: 3 },
+  description: { type: String, required: true, trim: true },
+  assignee: { type: String, required: true, trim: true },
+  priority: { type: String, required: true, enum: ['Low', 'Medium', 'High'] },
+  dueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  status: { type: String, required: true, enum: ['Pending', 'In Progress', 'Completed'] },
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+}, {
+  timestamps: true,
+  toJSON: {
+    transform(_document, task) {
+      task.id = task._id.toString()
+      delete task._id
+      delete task.__v
+      delete task.owner
+      return task
+    },
+  },
+})
+
+module.exports = mongoose.model('Task', taskSchema)

@@ -11,6 +11,14 @@ function errorHandler(error, _req, res, _next) {
     return res.status(413).json({ error: 'Request body is too large.' })
   }
 
+  if (error.code === 11000) {
+    return res.status(409).json({ error: 'An account with that username or email already exists.' })
+  }
+
+  if (error.name === 'ValidationError' || error.name === 'CastError') {
+    return res.status(400).json({ error: error.message })
+  }
+
   console.error('Unhandled API error:', error)
   return res.status(500).json({ error: 'Internal server error.' })
 }
