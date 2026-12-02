@@ -1,3 +1,5 @@
+const mongoose = require('mongoose')
+
 const priorities = new Set(['Low', 'Medium', 'High'])
 const statuses = new Set(['Pending', 'In Progress', 'Completed'])
 
@@ -8,7 +10,7 @@ function isValidDate(value) {
 }
 
 function validateTask(req, res, next) {
-  const { title, description, assignee, priority, dueDate, status } = req.body ?? {}
+  const { title, description, assignee, priority, dueDate, status, attachment } = req.body ?? {}
 
   if (typeof title !== 'string' || title.trim().length < 3) {
     return res.status(400).json({ error: 'Task title must contain at least 3 characters.' })
@@ -29,6 +31,36 @@ function validateTask(req, res, next) {
     return res.status(400).json({ error: 'Choose a valid task status.' })
   }
 
+  let taskAttachment
+  let attachmentProvided = false
+  if (attachment !== undefined) {
+    attachmentProvided = true
+    if (
+      attachment !== null &&
+      (
+        typeof attachment !== 'object'
+        || Array.isArray(attachment)
+        || typeof attachment.name !== 'string'
+        || (
+          attachment.uploadId !== undefined
+            ? !mongoose.isValidObjectId(attachment.uploadId)
+            : typeof attachment.url !== 'string' || !/^https?:\/\//i.test(attachment.url)
+        )
+      )
+    ) {
+      return res.status(400).json({ error: 'Attachment must include a valid upload ID or URL and a name.' })
+    }
+    taskAttachment = attachment === null ? null : {
+      name: attachment.name,
+      ...(attachment.uploadId !== undefined
+        ? { uploadId: attachment.uploadId }
+        : {
+          url: attachment.url,
+          publicId: typeof attachment.publicId === 'string' ? attachment.publicId : undefined,
+        }),
+    }
+  }
+
   req.taskInput = {
     title: title.trim(),
     description: description.trim(),
@@ -36,6 +68,7 @@ function validateTask(req, res, next) {
     priority,
     dueDate,
     status,
+    ...(attachmentProvided ? { attachment: taskAttachment } : {}),
   }
   return next()
 }

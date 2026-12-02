@@ -10,7 +10,7 @@ npm install
 
 Copy `.env.example` to `.env`. Set `JWT_SECRET` to a random secret of at least 32 characters, for example by running `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. `MONGO_URI` can point to a local MongoDB instance or an Atlas connection string. `FRONTEND_ORIGIN` must be the exact origin of the authorized frontend (for example `http://localhost:5173`).
 
-Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` to enable file uploads. Uploads require authentication and accept JPEG, PNG, WEBP, GIF, or PDF files up to 10 MB.
+Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` to enable uploads. Authenticated JPEG, PNG, WEBP, GIF, and PDF files up to 10 MB are uploaded to Cloudinary.
 
 On successful startup, the terminal prints the connected database and API URL. If MongoDB is unavailable or the URI is invalid, the server reports the connection error and does not start listening.
 
@@ -45,7 +45,9 @@ Upload endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/uploads` | Upload a file to Cloudinary (multipart field: `file`) |
+| POST | `/api/uploads` | Upload a file to Cloudinary and save its URL in MongoDB (multipart field: `file`) |
+
+Each successful upload creates a metadata record in MongoDB's `uploads` collection, including its secure Cloudinary URL. Saving the task stores that URL and upload reference in the task document. Task pages use the URL for an image preview and attachment link.
 
 Tasks require `title`, `description`, `assignee` (free text), `priority` (`Low`, `Medium`, `High`), `dueDate` (`YYYY-MM-DD`), and `status` (`Pending`, `In Progress`, `Completed`).
 

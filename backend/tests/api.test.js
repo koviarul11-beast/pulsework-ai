@@ -1,12 +1,15 @@
 const { after, before, test } = require('node:test')
 const assert = require('node:assert/strict')
 const createApp = require('../app')
+const cloudinary = require('cloudinary').v2
 const Task = require('../models/Task')
+const Upload = require('../models/Upload')
 const User = require('../models/User')
 
 let server
 let baseUrl
 let tasks
+let uploads
 let users
 let nextId
 
@@ -22,6 +25,11 @@ const originalUserMethods = {
   findOne: User.findOne,
   create: User.create,
 }
+const originalUploadMethods = {
+  create: Upload.create,
+  findOne: Upload.findOne,
+}
+const originalCloudinaryUploadStream = cloudinary.uploader.upload_stream
 
 function createId() {
   nextId += 1
@@ -78,6 +86,24 @@ function mockTaskModel() {
   }
 }
 
+function mockUploadModel() {
+  Upload.create = async (data) => {
+    const id = createId()
+    const upload = { id, _id: id, ...data }
+    uploads.push(upload)
+    return upload
+  }
+  Upload.findOne = (filter) => {
+    const query = Promise.resolve(uploads.find(
+      (upload) => upload.id === filter._id && upload.owner === filter.owner,
+    ) || null)
+    return {
+      select: () => query,
+      then: (resolve, reject) => query.then(resolve, reject),
+    }
+  }
+}
+
 async function registerAccount(username, email) {
   const response = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST',
@@ -94,11 +120,27 @@ async function registerAccount(username, email) {
 
 before(async () => {
   process.env.JWT_SECRET = 'test-secret-with-more-than-thirty-two-characters'
+  process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud'
+  process.env.CLOUDINARY_API_KEY = 'test-api-key'
+  process.env.CLOUDINARY_API_SECRET = 'test-api-secret'
+  cloudinary.uploader.upload_stream = (_options, callback) => ({
+    end(buffer) {
+      callback(null, {
+        secure_url: 'https://res.cloudinary.com/test-cloud/image/upload/pulseworks/roadmap.png',
+        public_id: 'pulseworks/roadmap',
+        resource_type: 'image',
+        format: 'png',
+        bytes: buffer.length,
+      })
+    },
+  })
   tasks = []
+  uploads = []
   users = []
   nextId = 0
   mockUserModel()
   mockTaskModel()
+  mockUploadModel()
   server = createApp().listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   baseUrl = `http://127.0.0.1:${server.address().port}`
@@ -110,7 +152,12 @@ after(async () => {
   })
   Object.assign(Task, originalTaskMethods)
   Object.assign(User, originalUserMethods)
+  Object.assign(Upload, originalUploadMethods)
+  cloudinary.uploader.upload_stream = originalCloudinaryUploadStream
   delete process.env.JWT_SECRET
+  delete process.env.CLOUDINARY_CLOUD_NAME
+  delete process.env.CLOUDINARY_API_KEY
+  delete process.env.CLOUDINARY_API_SECRET
 })
 
 test('sets Helmet headers and restricts CORS to the configured frontend', async () => {
@@ -206,6 +253,60 @@ test('requires authentication and scopes task data to the signed-in user', async
     headers: firstHeaders,
   })
   assert.equal(deleteResponse.status, 204)
+})
+
+test('stores Cloudinary upload URLs in MongoDB and links them to tasks', async () => {
+  const { data: account } = await registerAccount('attachment.user', 'attachment@example.com')
+  const headers = { Authorization: `Bearer ${account.token}` }
+  const fileBytes = Buffer.from('test image bytes')
+  const formData = new FormData()
+  formData.append('file', new Blob([fileBytes], { type: 'image/png' }), 'roadmap.png')
+
+  const uploadResponse = await fetch(`${baseUrl}/api/uploads`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  })
+  assert.equal(uploadResponse.status, 201)
+  const uploaded = await uploadResponse.json()
+  assert.equal(uploaded.originalName, 'roadmap.png')
+  assert.equal(uploaded.contentType, 'image/png')
+  assert.equal(uploaded.url, 'https://res.cloudinary.com/test-cloud/image/upload/pulseworks/roadmap.png')
+  assert.equal(uploads[0].url, uploaded.url)
+  assert.equal(uploads[0].publicId, 'pulseworks/roadmap')
+  assert.equal(uploads[0].owner, account.user.id)
+
+  const taskHeaders = { ...headers, 'Content-Type': 'application/json' }
+  const attachment = {
+    uploadId: uploaded.id,
+    url: uploaded.url,
+    name: uploaded.originalName,
+    publicId: uploaded.publicId,
+    contentType: uploaded.contentType,
+  }
+  const taskInput = {
+    title: 'Review project roadmap',
+    description: 'Review the attached roadmap.',
+    assignee: 'Product team',
+    priority: 'Medium',
+    dueDate: '2026-12-10',
+    status: 'Pending',
+    attachment,
+  }
+
+  const createResponse = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: taskHeaders,
+    body: JSON.stringify(taskInput),
+  })
+  assert.equal(createResponse.status, 201)
+  const created = await createResponse.json()
+  assert.deepEqual(created.attachment, attachment)
+
+  const getResponse = await fetch(`${baseUrl}/api/tasks/${created.id}`, { headers: taskHeaders })
+  assert.equal(getResponse.status, 200)
+  const fetched = await getResponse.json()
+  assert.deepEqual(fetched.attachment, attachment)
 })
 
 test('rejects duplicate usernames and invalid auth/task input', async () => {

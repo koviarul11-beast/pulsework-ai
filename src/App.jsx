@@ -18,6 +18,7 @@ import {
   LockKeyhole,
   Mail,
   Menu,
+  Paperclip,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -30,6 +31,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
 import { createTask, deleteTask, getTask, getTasks, updateTask } from '@/lib/tasks'
+import { uploadFile } from '@/lib/uploads'
 import './App.css'
 
 const taskSchema = z.object({
@@ -559,6 +561,74 @@ function TaskListPage() {
   )
 }
 
+function TaskAttachmentField({ attachment, onChange }) {
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+
+  const handleFile = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('The file must be 10 MB or smaller.')
+      return
+    }
+
+    setUploadError('')
+    setUploading(true)
+    try {
+      const uploaded = await uploadFile(file)
+      onChange({
+        uploadId: uploaded.id,
+        name: uploaded.originalName,
+        url: uploaded.url,
+        publicId: uploaded.publicId,
+        contentType: uploaded.contentType,
+      })
+    } catch (error) {
+      setUploadError(error.response?.data?.error || 'The file could not be uploaded.')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div className="field-group">
+      <Label htmlFor="task-attachment">Attachment <span className="optional-mark">(optional)</span></Label>
+      {attachment ? (
+        <div className="task-attachment-selected">
+          <Paperclip size={16} />
+          {attachment.contentType?.startsWith('image/') && attachment.url && (
+            <a href={attachment.url} target="_blank" rel="noreferrer">
+              <img className="task-attachment-preview" src={attachment.url} alt={attachment.name} />
+            </a>
+          )}
+          {attachment.url
+            ? <a href={attachment.url} target="_blank" rel="noreferrer">{attachment.name}</a>
+            : <span>{attachment.name}</span>}
+          <button type="button" aria-label="Remove attachment" onClick={() => onChange(null)}><X size={15} /></button>
+        </div>
+      ) : (
+        <label className="task-upload-area" htmlFor="task-attachment">
+          <Paperclip size={17} />
+          <span>{uploading ? 'Uploading…' : 'Choose a file to attach'}</span>
+          <small>JPEG, PNG, WEBP, GIF or PDF · 10 MB max</small>
+        </label>
+      )}
+      <input
+        id="task-attachment"
+        className="task-file-input"
+        type="file"
+        accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,image/jpeg,image/png,image/webp,image/gif,application/pdf"
+        onChange={handleFile}
+        disabled={uploading}
+      />
+      {uploadError && <p className="api-feedback" role="alert">{uploadError}</p>}
+    </div>
+  )
+}
+
 function TaskDetailsPage() {
   const { taskId } = useParams()
   const [task, setTask] = useState(null)
@@ -617,6 +687,19 @@ function TaskDetailsPage() {
             <section><span className="detail-label">Assigned to</span><p>{task.assignee}</p></section>
             <section><span className="detail-label">Due date</span><p>{task.dueDate}</p></section>
             <section><span className="detail-label">Task status</span><p>{task.status}</p></section>
+            {task.attachment?.url && (
+              <section>
+                <span className="detail-label">Attachment</span>
+                {task.attachment.contentType?.startsWith('image/') && (
+                  <a className="task-detail-image-link" href={task.attachment.url} target="_blank" rel="noreferrer">
+                    <img className="task-detail-image" src={task.attachment.url} alt={task.attachment.name || 'Task attachment'} />
+                  </a>
+                )}
+                <a className="task-detail-attachment" href={task.attachment.url} target="_blank" rel="noreferrer">
+                  <Paperclip size={15} /> {task.attachment.name || 'View attachment'}
+                </a>
+              </section>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -629,6 +712,7 @@ function EditTaskPage() {
   const navigate = useNavigate()
   const [task, setTask] = useState(null)
   const [taskState, setTaskState] = useState({ loading: true, error: '' })
+  const [attachment, setAttachment] = useState(null)
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(taskSchema),
   })
@@ -647,6 +731,7 @@ function EditTaskPage() {
           dueDate: data.dueDate,
           status: data.status,
         })
+        setAttachment(data.attachment || null)
         setTaskState({ loading: false, error: '' })
       })
       .catch(() => {
@@ -657,7 +742,7 @@ function EditTaskPage() {
 
   const onSubmit = async (values) => {
     try {
-      await updateTask(taskId, values)
+      await updateTask(taskId, { ...values, attachment })
       navigate(`/tasks/${taskId}`)
     } catch {
       setTaskState({ loading: false, error: 'Changes could not be saved. Check your connection and try again.' })
@@ -711,6 +796,7 @@ function EditTaskPage() {
               <Input id="edit-task-due-date" type="date" aria-invalid={Boolean(errors.dueDate)} {...register('dueDate')} />
               <FormError>{errors.dueDate?.message}</FormError>
             </div>
+            <TaskAttachmentField attachment={attachment} onChange={setAttachment} />
             <div className="task-submit-row">
               <Link className="back-link-inline" to={`/tasks/${taskId}`}>Cancel</Link>
               <Button className="button-dark" type="submit" disabled={isSubmitting}>Save changes <Check size={16} /></Button>
@@ -730,10 +816,11 @@ function TaskPage() {
   })
 
   const [submitError, setSubmitError] = useState('')
+  const [attachment, setAttachment] = useState(null)
   const onSubmit = async (values) => {
     setSubmitError('')
     try {
-      await createTask(values)
+      await createTask({ ...values, ...(attachment ? { attachment } : {}) })
       navigate('/dashboard')
     } catch {
       setSubmitError('The task could not be created. Check your connection and try again.')
@@ -783,6 +870,7 @@ function TaskPage() {
                 <Input id="task-due-date" type="date" aria-invalid={Boolean(errors.dueDate)} {...register('dueDate')} />
                 <FormError>{errors.dueDate?.message}</FormError>
               </div>
+              <TaskAttachmentField attachment={attachment} onChange={setAttachment} />
               <div className="task-submit-row">
                 <span>All fields are required</span>
                 <Button className="button-dark" type="submit" disabled={isSubmitting}>

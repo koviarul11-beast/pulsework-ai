@@ -1,5 +1,6 @@
 const mongoose = require('mongoose')
 const Task = require('../models/Task')
+const Upload = require('../models/Upload')
 
 function isValidId(value, res) {
   if (!mongoose.isValidObjectId(value)) {
@@ -23,12 +24,16 @@ async function getTask(req, res) {
 }
 
 async function createTask(req, res) {
+  if (!await validateAttachmentOwner(req.taskInput, req.user.id, res)) return
+
   const task = await Task.create({ ...req.taskInput, owner: req.user.id })
   return res.status(201).json(task)
 }
 
 async function updateTask(req, res) {
   if (!isValidId(req.params.id, res)) return
+
+  if (!await validateAttachmentOwner(req.taskInput, req.user.id, res)) return
 
   const task = await Task.findOneAndUpdate(
     { _id: req.params.id, owner: req.user.id },
@@ -45,6 +50,26 @@ async function deleteTask(req, res) {
   const task = await Task.findOneAndDelete({ _id: req.params.id, owner: req.user.id })
   if (!task) return res.status(404).json({ error: 'Task not found.' })
   return res.status(204).end()
+}
+
+async function validateAttachmentOwner(taskInput, ownerId, res) {
+  const uploadId = taskInput.attachment?.uploadId
+  if (!uploadId) return true
+
+  const upload = await Upload.findOne({ _id: uploadId, owner: ownerId })
+  if (!upload) {
+    res.status(400).json({ error: 'Attachment upload was not found for this account.' })
+    return false
+  }
+
+  taskInput.attachment = {
+    uploadId: upload._id,
+    url: upload.url,
+    name: upload.filename,
+    publicId: upload.publicId,
+    contentType: upload.contentType,
+  }
+  return true
 }
 
 module.exports = { listTasks, getTask, createTask, updateTask, deleteTask }
