@@ -22,7 +22,7 @@ You need Node.js and a MongoDB server (local MongoDB or MongoDB Atlas).
    npm run dev
    ```
 
-   Edit `backend\.env`, set `JWT_SECRET` to a random secret of at least 32 characters (generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`), and set `MONGO_URI` to your MongoDB connection string when not using the local default. The API listens on `http://localhost:5000`.
+   Edit `backend\.env`, set `JWT_SECRET` to a random secret of at least 32 characters (generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`), and set `MONGO_URI` to your MongoDB connection string when not using the local default. To enable AI task drafts, add a Gemini API key as `GEMINI_API_KEY`; create one in [Google AI Studio](https://aistudio.google.com/apikey). Keep this key in the backend environment only. The API listens on `http://localhost:5000`.
 3. Configure and start the frontend in another terminal from this project folder:
 
    ```powershell
@@ -39,8 +39,11 @@ Run backend tests with `Set-Location .\backend; npm test`. Run frontend checks f
 
 - `GET /api/health` — API health check
 - `/api/tasks` — task list and CRUD
+- `POST /api/ai/task-suggestion` — draft task details with Gemini (requires authentication and `GEMINI_API_KEY`)
 
 Registration and login create user accounts with bcrypt-hashed passwords and return a seven-day JWT. Task routes require that token and each account only sees its own tasks. Password reset is still frontend-only.
+
+The task creation form includes an optional AI drafting helper. Describe a task, review the suggested fields, and submit it as usual.
 
 ## Frontend pages
 

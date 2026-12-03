@@ -30,6 +30,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
+import { suggestTask } from '@/lib/ai'
 import { createTask, deleteTask, getTask, getTasks, updateTask } from '@/lib/tasks'
 import { uploadFile } from '@/lib/uploads'
 import './App.css'
@@ -810,13 +811,36 @@ function EditTaskPage() {
 
 function TaskPage() {
   const navigate = useNavigate()
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
+  const { register, handleSubmit, formState: { errors, isSubmitting }, setValue } = useForm({
     resolver: zodResolver(taskSchema),
     defaultValues: { title: '', description: '', assignee: '', priority: '', dueDate: '', status: '' },
   })
 
   const [submitError, setSubmitError] = useState('')
   const [attachment, setAttachment] = useState(null)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiState, setAiState] = useState({ loading: false, error: '', success: false })
+  const handleAiSuggestion = async () => {
+    if (!aiPrompt.trim()) {
+      setAiState({ loading: false, error: 'Describe the task you want help planning.', success: false })
+      return
+    }
+
+    setAiState({ loading: true, error: '', success: false })
+    try {
+      const task = await suggestTask(aiPrompt.trim())
+      for (const field of ['title', 'description', 'assignee', 'priority', 'dueDate', 'status']) {
+        setValue(field, task[field], { shouldDirty: true, shouldValidate: true })
+      }
+      setAiState({ loading: false, error: '', success: true })
+    } catch (error) {
+      setAiState({
+        loading: false,
+        error: error.response?.data?.error || 'AI could not draft the task. Please try again.',
+        success: false,
+      })
+    }
+  }
   const onSubmit = async (values) => {
     setSubmitError('')
     try {
@@ -833,6 +857,25 @@ function TaskPage() {
         <Card className="task-form-card">
           <CardContent>
             <div className="task-form-intro"><span className="task-form-icon"><Plus size={19} /></span><div><h2>Task details</h2><p>Give your team the context to do their best work.</p></div></div>
+            <section className="ai-task-assistant" aria-labelledby="ai-task-heading">
+              <div className="ai-task-heading"><span className="ai-task-icon"><Sparkles size={16} /></span><div><strong id="ai-task-heading">Draft with Pulseworks AI</strong><span>Describe the work and Gemini will fill in a first draft for you.</span></div></div>
+              <div className="ai-task-controls">
+                <textarea
+                  className="app-textarea ai-task-prompt"
+                  aria-label="Describe the task to draft"
+                  placeholder="e.g. Plan a launch checklist for our new mobile app, due next Friday"
+                  rows={2}
+                  maxLength={500}
+                  value={aiPrompt}
+                  onChange={(event) => setAiPrompt(event.target.value)}
+                />
+                <Button className="button-light ai-task-button" type="button" disabled={aiState.loading} onClick={handleAiSuggestion}>
+                  <Sparkles size={15} /> {aiState.loading ? 'Drafting…' : 'Draft task'}
+                </Button>
+              </div>
+              {aiState.error && <p className="ai-task-feedback" role="alert">{aiState.error}</p>}
+              {aiState.success && <p className="ai-task-feedback ai-task-success" role="status">Draft ready. Review the fields below before creating the task.</p>}
+            </section>
             <form className="task-form" onSubmit={handleSubmit(onSubmit)} noValidate>
               <div className="field-group">
                 <Label htmlFor="task-title">Task title <span className="required-mark">*</span></Label>

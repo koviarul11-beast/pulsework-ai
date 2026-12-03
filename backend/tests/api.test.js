@@ -123,6 +123,7 @@ before(async () => {
   process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud'
   process.env.CLOUDINARY_API_KEY = 'test-api-key'
   process.env.CLOUDINARY_API_SECRET = 'test-api-secret'
+  process.env.GEMINI_API_KEY = ''
   cloudinary.uploader.upload_stream = (_options, callback) => ({
     end(buffer) {
       callback(null, {
@@ -158,6 +159,7 @@ after(async () => {
   delete process.env.CLOUDINARY_CLOUD_NAME
   delete process.env.CLOUDINARY_API_KEY
   delete process.env.CLOUDINARY_API_SECRET
+  delete process.env.GEMINI_API_KEY
 })
 
 test('sets Helmet headers and restricts CORS to the configured frontend', async () => {
@@ -231,6 +233,7 @@ test('requires authentication and scopes task data to the signed-in user', async
     headers: firstHeaders,
     body: JSON.stringify(taskInput),
   })
+
   assert.equal(createResponse.status, 201)
   const created = await createResponse.json()
   assert.equal(created.owner, undefined)
@@ -253,6 +256,35 @@ test('requires authentication and scopes task data to the signed-in user', async
     headers: firstHeaders,
   })
   assert.equal(deleteResponse.status, 204)
+})
+
+test('AI task suggestions require authentication, valid prompts, and Gemini configuration', async () => {
+  const anonymousResponse = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Prepare a project launch checklist' }),
+  })
+  assert.equal(anonymousResponse.status, 401)
+
+  const account = await registerAccount('ai.user', 'ai@example.com')
+  const headers = {
+    Authorization: `Bearer ${account.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const invalidPrompt = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ prompt: '  ' }),
+  })
+  assert.equal(invalidPrompt.status, 400)
+
+  const unconfigured = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ prompt: 'Prepare a project launch checklist' }),
+  })
+  assert.equal(unconfigured.status, 503)
+  assert.match((await unconfigured.json()).error, /GEMINI_API_KEY/)
 })
 
 test('stores Cloudinary upload URLs in MongoDB and links them to tasks', async () => {

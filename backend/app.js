@@ -4,6 +4,7 @@ const helmetMiddleware = require('./config/helmetConfig')
 const authRoutes = require('./routes/authRoutes')
 const taskRoutes = require('./routes/taskRoutes')
 const uploadRoutes = require('./routes/uploadRoutes')
+const aiRoutes = require('./routes/aiRoutes')
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler')
 
 function createApp() {
@@ -19,6 +20,7 @@ function createApp() {
       auth: '/api/auth',
       tasks: '/api/tasks',
       uploads: '/api/uploads',
+      ai: '/api/ai',
     })
   })
 
@@ -28,6 +30,7 @@ function createApp() {
   app.use('/api/auth', authRoutes)
   app.use('/api/tasks', taskRoutes)
   app.use('/api/uploads', uploadRoutes)
+  app.use('/api/ai', aiRoutes)
   app.use(notFoundHandler)
   app.use(errorHandler)
 
