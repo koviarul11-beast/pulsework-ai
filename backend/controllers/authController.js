@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const User = require('../models/User')
 const { getJwtSecret } = require('../config/authConfig')
+const effectiveRole = require('../utils/effectiveRole')
 
 const passwordRounds = 12
 
@@ -15,7 +16,7 @@ function publicUser(user) {
     name: user.name,
     username: user.username,
     email: user.email,
-    role: user.role || 'Employee',
+    role: effectiveRole(user.role),
     isActive: user.isActive !== false,
   }
 }
@@ -32,28 +33,27 @@ function setAuthCookie(res, token) {
 async function register(req, res) {
   const { name, username, email, password } = req.authInput
   const passwordHash = await bcrypt.hash(password, passwordRounds)
-  const user = await User.create({ name, username, email, passwordHash })
+  const user = await User.create({ name, username, email, passwordHash, role: 'Employee' })
   const token = createToken(user)
   setAuthCookie(res, token)
 
   return res.status(201).json({
-    token,
     user: publicUser(user),
   })
 }
 
 async function login(req, res) {
-  const { username, password } = req.authInput
+  const { username, password, role } = req.authInput
   const user = await User.findOne({ username }).select('+passwordHash')
 
-  if (!user || user.isActive === false || !(await bcrypt.compare(password, user.passwordHash))) {
+  if (!user || user.isActive === false || !(await bcrypt.compare(password, user.passwordHash))
+    || (role && role !== effectiveRole(user.role))) {
     return res.status(401).json({ error: 'Invalid username or password.' })
   }
 
   const token = createToken(user)
   setAuthCookie(res, token)
   return res.json({
-    token,
     user: publicUser(user),
   })
 }

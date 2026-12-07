@@ -1,6 +1,10 @@
 const mongoose = require('mongoose')
 const Task = require('../models/Task')
 const Upload = require('../models/Upload')
+const User = require('../models/User')
+const Team = require('../models/Team')
+const Project = require('../models/Project')
+const { getTaskAccessFilter } = require('../utils/accessScope')
 
 function isValidId(value, res) {
   if (!mongoose.isValidObjectId(value)) {
@@ -11,31 +15,40 @@ function isValidId(value, res) {
 }
 
 async function listTasks(req, res) {
-  const role = req.user.role || 'Employee'
-  let filter = role === 'Admin' ? {} : role === 'Manager' ? {} : { owner: req.user.id }
-  if (req.query.status) filter.status = req.query.status
-  if (req.query.search) {
-    filter.$and = [{ $or: [
-      { title: { $regex: req.query.search, $options: 'i' } },
-      { description: { $regex: req.query.search, $options: 'i' } },
-    ] }]
+  const accessFilter = await getTaskAccessFilter(req.user)
+  const clauses = [accessFilter]
+  if (req.query.status) {
+    if (!['Pending', 'In Progress', 'Completed'].includes(req.query.status)) {
+      return res.status(400).json({ error: 'Choose a valid task status.' })
+    }
+    clauses.push({ status: req.query.status })
   }
-  const page = Math.max(1, Number(req.query.page) || 1)
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20))
-  const tasks = await Task.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit)
+  if (req.query.search) {
+    const search = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    clauses.push({ $or: [
+      { title: { $regex: search, $options: 'i' } },
+      { description: { $regex: search, $options: 'i' } },
+    ] })
+  }
+  const filter = clauses.length === 1 ? clauses[0] : { $and: clauses }
+  const tasks = await Task.find(filter).sort({ createdAt: -1 })
   return res.json(tasks)
 }
 
 async function getTask(req, res) {
   if (!isValidId(req.params.id, res)) return
 
-  const task = await Task.findOne({ _id: req.params.id, owner: req.user.id })
+  const task = await Task.findOne({ _id: req.params.id, ...(await getTaskAccessFilter(req.user)) })
   if (!task) return res.status(404).json({ error: 'Task not found.' })
   return res.json(task)
 }
 
 async function createTask(req, res) {
+  if (!req.taskInput.assignedTo) {
+    return res.status(400).json({ error: 'Assign the task to an active Employee.' })
+  }
   if (!await validateAttachmentOwner(req.taskInput, req.user.id, res)) return
+  if (!await validateTaskAssignments(req.taskInput, req.user, res)) return
 
   const task = await Task.create({ ...req.taskInput, owner: req.user.id })
   return res.status(201).json(task)
@@ -44,11 +57,33 @@ async function createTask(req, res) {
 async function updateTask(req, res) {
   if (!isValidId(req.params.id, res)) return
 
-  if (!await validateAttachmentOwner(req.taskInput, req.user.id, res)) return
+  const accessFilter = await getTaskAccessFilter(req.user)
+  const existingTask = await Task.findOne({ _id: req.params.id, ...accessFilter })
+  if (!existingTask) return res.status(404).json({ error: 'Task not found.' })
+
+  if (req.user.role === 'Employee' && existingTask.assignedTo?.toString() !== req.user.id) {
+    return res.status(403).json({ error: 'Employees can only update tasks assigned to them.' })
+  }
+
+  let taskUpdate = req.taskInput
+  if (req.user.role === 'Employee') {
+    const editableFields = new Set(['status'])
+    const changedProtectedField = Object.entries(req.taskInput).some(([key, value]) => {
+      if (editableFields.has(key)) return false
+      return !sameValue(value, existingTask[key])
+    })
+    if (changedProtectedField) {
+      return res.status(403).json({ error: 'Employees may update only the status of their assigned tasks.' })
+    }
+    taskUpdate = { status: req.taskInput.status }
+  } else {
+    if (!await validateAttachmentOwner(req.taskInput, req.user.id, res)) return
+    if (!await validateTaskAssignments(req.taskInput, req.user, res, existingTask)) return
+  }
 
   const task = await Task.findOneAndUpdate(
-    { _id: req.params.id, owner: req.user.id },
-    req.taskInput,
+    { _id: req.params.id, ...accessFilter },
+    taskUpdate,
     { new: true, runValidators: true },
   )
   if (!task) return res.status(404).json({ error: 'Task not found.' })
@@ -58,9 +93,90 @@ async function updateTask(req, res) {
 async function deleteTask(req, res) {
   if (!isValidId(req.params.id, res)) return
 
-  const task = await Task.findOneAndDelete({ _id: req.params.id, owner: req.user.id })
+  const task = await Task.findOneAndDelete({ _id: req.params.id })
   if (!task) return res.status(404).json({ error: 'Task not found.' })
   return res.status(204).end()
+}
+
+function sameValue(left, right) {
+  if (left === undefined && right === undefined) return true
+  if (left === null || right === null || left === undefined || right === undefined) return left === right
+  if (typeof left !== 'object' && typeof right === 'object' && typeof right.toString === 'function') {
+    return String(left) === right.toString()
+  }
+  if (left && typeof left.toString === 'function' && left.toString() !== '[object Object]') {
+    return left.toString() === String(right)
+  }
+  const leftObject = typeof left.toObject === 'function' ? left.toObject() : left
+  const rightObject = typeof right.toObject === 'function' ? right.toObject() : right
+  if (typeof leftObject !== 'object' || typeof rightObject !== 'object') return leftObject === rightObject
+  return Object.entries(leftObject).every(([key, value]) => sameValue(value, rightObject[key]))
+}
+
+async function validateTaskAssignments(taskInput, user, res, existingTask) {
+  const assignedToId = taskInput.assignedTo || existingTask?.assignedTo
+  const projectId = taskInput.project !== undefined ? taskInput.project : existingTask?.project
+  const teamId = taskInput.team !== undefined ? taskInput.team : existingTask?.team
+
+  if (assignedToId) {
+    const assignee = await User.findById(assignedToId)
+    if (!assignee || assignee.isActive === false || !['Employee', 'Manager'].includes(assignee.role)) {
+      res.status(400).json({ error: 'Task assignee must be an active Employee.' })
+      return false
+    }
+  }
+
+  let project
+  if (projectId) {
+    project = await Project.findById(projectId)
+    if (!project) {
+      res.status(400).json({ error: 'Project was not found.' })
+      return false
+    }
+  }
+
+  let team
+  if (teamId) {
+    team = await Team.findById(teamId)
+    if (!team || team.isActive === false) {
+      res.status(400).json({ error: 'An active team is required.' })
+      return false
+    }
+    if (assignedToId && !(team.members || []).some((member) => sameId(member, assignedToId))) {
+      res.status(400).json({ error: 'The assigned employee must belong to the selected team.' })
+      return false
+    }
+    if (project && !(project.teams || []).some((id) => sameId(id, teamId))) {
+      res.status(400).json({ error: 'The selected team does not belong to this project.' })
+      return false
+    }
+  }
+
+  if (assignedToId && project && !team) {
+    const projectTeamIds = new Set((project.teams || []).map((id) => getId(id)))
+    const employeeTeams = await Team.find({ members: assignedToId })
+    const hasEligibleTeam = employeeTeams.some((employeeTeam) => employeeTeam.isActive !== false
+      && projectTeamIds.has(getId(employeeTeam._id || employeeTeam.id)))
+    if (!hasEligibleTeam) {
+      res.status(400).json({ error: 'The assigned employee must belong to a team linked to this project.' })
+      return false
+    }
+  }
+
+  return true
+}
+
+function getId(value) {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') {
+    if (value._id || value.id) return String(value._id || value.id)
+    if (typeof value.toHexString === 'function') return value.toHexString()
+  }
+  return String(value)
+}
+
+function sameId(left, right) {
+  return getId(left) === getId(right)
 }
 
 async function validateAttachmentOwner(taskInput, ownerId, res) {

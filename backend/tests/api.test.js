@@ -5,6 +5,8 @@ const cloudinary = require('cloudinary').v2
 const Task = require('../models/Task')
 const Upload = require('../models/Upload')
 const User = require('../models/User')
+const Team = require('../models/Team')
+const Project = require('../models/Project')
 const sanitizeAiText = require('../utils/sanitizeAiText')
 
 let server
@@ -12,6 +14,8 @@ let baseUrl
 let tasks
 let uploads
 let users
+let teams
+let projects
 let nextId
 
 const originalTaskMethods = {
@@ -25,7 +29,12 @@ const originalUserMethods = {
   findById: User.findById,
   findOne: User.findOne,
   create: User.create,
+  countDocuments: User.countDocuments,
+  findByIdAndUpdate: User.findByIdAndUpdate,
+  findByIdAndDelete: User.findByIdAndDelete,
 }
+const originalTeamMethods = { find: Team.find, findById: Team.findById }
+const originalProjectMethods = { find: Project.find, findById: Project.findById }
 const originalUploadMethods = {
   create: Upload.create,
   findOne: Upload.findOne,
@@ -35,6 +44,27 @@ const originalCloudinaryUploadStream = cloudinary.uploader.upload_stream
 function createId() {
   nextId += 1
   return nextId.toString(16).padStart(24, '0')
+}
+
+function matchesFilter(document, filter) {
+  if (!filter || !Object.keys(filter).length) return true
+  return Object.entries(filter).every(([key, value]) => {
+    if (key === '$or') return value.some((entry) => matchesFilter(document, entry))
+    if (key === '$and') return value.every((entry) => matchesFilter(document, entry))
+    if (value && typeof value === 'object' && '$in' in value) {
+      return value.$in.some((candidate) => {
+        const values = Array.isArray(document[key]) ? document[key] : [document[key]]
+        return values.some((entry) => String(entry) === String(candidate))
+      })
+    }
+    if (value && typeof value === 'object' && '$regex' in value) {
+      return new RegExp(value.$regex, value.$options).test(document[key] || '')
+    }
+    if (Array.isArray(document[key])) {
+      return document[key].some((entry) => String(entry) === String(value))
+    }
+    return String(document[key]) === String(value)
+  })
 }
 
 function mockUserModel() {
@@ -49,19 +79,67 @@ function mockUserModel() {
       throw error
     }
 
-    const user = { id: createId(), role: 'Admin', isActive: true, ...data }
+    const user = { id: createId(), role: 'Employee', isActive: true, ...data }
     users.push(user)
     return user
   }
+  User.countDocuments = async (filter) => users.filter((user) => matchesFilter(user, filter)).length
+  User.findByIdAndUpdate = async (id, data) => {
+    const user = users.find((entry) => entry.id === id)
+    if (user) Object.assign(user, data)
+    return user || null
+  }
+  User.findByIdAndDelete = async (id) => {
+    const index = users.findIndex((entry) => entry.id === id)
+    return index === -1 ? null : users.splice(index, 1)[0]
+  }
+}
+
+function mockTeamProjectModels() {
+  const query = (collection, results, single = false) => {
+    let currentResults = results
+    const resolveReference = (references, id) => references.find((record) => String(record.id || record._id) === String(id)) || id
+    const chain = {
+      populate(path) {
+        const references = collection === 'teams' && ['leader', 'members'].includes(path)
+          ? users
+          : collection === 'projects' && path === 'manager'
+            ? users
+            : collection === 'projects' && path === 'teams'
+              ? teams
+              : null
+        if (references) {
+          currentResults = currentResults.map((record) => ({
+            ...record,
+            [path]: Array.isArray(record[path])
+              ? record[path].map((id) => resolveReference(references, id))
+              : resolveReference(references, record[path]),
+          }))
+        }
+        return chain
+      },
+      sort() {
+        return chain
+      },
+      select: async () => currentResults,
+      then: (resolve, reject) => Promise.resolve(single ? currentResults[0] || null : currentResults).then(resolve, reject),
+    }
+    return chain
+  }
+  Team.find = (filter) => query('teams', teams.filter((team) => matchesFilter(team, filter)))
+  Team.findById = (id) => query('teams', teams.filter((team) => String(team.id || team._id) === String(id)), true)
+  Project.find = (filter) => query('projects', projects.filter((project) => matchesFilter(project, filter)))
+  Project.findById = (id) => query('projects', projects.filter((project) => String(project.id || project._id) === String(id)), true)
 }
 
 function mockTaskModel() {
   Task.find = (filter) => ({
-    sort: async () => tasks.filter((task) => task.owner === filter.owner),
+    sort: async () => tasks.filter((task) => matchesFilter(task, filter)),
   })
-  Task.findOne = async (filter) => tasks.find(
-    (task) => task.id === filter._id && task.owner === filter.owner,
-  ) || null
+  Task.findOne = async (filter) => tasks.find((task) => {
+    const { _id, ...rest } = filter
+    return task.id === _id && matchesFilter(task, rest)
+  }) || null
   Task.create = async (data) => {
     const task = {
       id: createId(),
@@ -77,12 +155,14 @@ function mockTaskModel() {
     return task
   }
   Task.findOneAndUpdate = async (filter, data) => {
-    const task = tasks.find((entry) => entry.id === filter._id && entry.owner === filter.owner)
+    const { _id, ...rest } = filter
+    const task = tasks.find((entry) => entry.id === _id && matchesFilter(entry, rest))
     if (task) Object.assign(task, data)
     return task || null
   }
   Task.findOneAndDelete = async (filter) => {
-    const index = tasks.findIndex((task) => task.id === filter._id && task.owner === filter.owner)
+    const { _id, ...rest } = filter
+    const index = tasks.findIndex((task) => task.id === _id && matchesFilter(task, rest))
     return index === -1 ? null : tasks.splice(index, 1)[0]
   }
 }
@@ -116,7 +196,15 @@ async function registerAccount(username, email) {
       password: 'secure-password-123',
     }),
   })
-  return { response, data: await response.json() }
+  const data = await response.json()
+  const token = response.headers.get('set-cookie')?.match(/pulseworks_token=([^;]+)/)?.[1]
+  return { response, data: { ...data, token }, apiData: data }
+}
+
+function setRole(account, role) {
+  const user = users.find((entry) => entry.id === account.data.user.id)
+  user.role = role
+  return user
 }
 
 before(async () => {
@@ -139,8 +227,11 @@ before(async () => {
   tasks = []
   uploads = []
   users = []
+  teams = []
+  projects = []
   nextId = 0
   mockUserModel()
+  mockTeamProjectModels()
   mockTaskModel()
   mockUploadModel()
   server = createApp().listen(0)
@@ -154,6 +245,8 @@ after(async () => {
   })
   Object.assign(Task, originalTaskMethods)
   Object.assign(User, originalUserMethods)
+  Object.assign(Team, originalTeamMethods)
+  Object.assign(Project, originalProjectMethods)
   Object.assign(Upload, originalUploadMethods)
   cloudinary.uploader.upload_stream = originalCloudinaryUploadStream
   delete process.env.JWT_SECRET
@@ -194,11 +287,14 @@ test('sets Helmet headers and restricts CORS to the configured frontend', async 
 })
 
 test('registers users with a hashed password and authenticates them', async () => {
-  const { response, data } = await registerAccount('pulse.user', 'user@example.com')
+  const { response, data, apiData } = await registerAccount('pulse.user', 'user@example.com')
   assert.equal(response.status, 201)
   assert.ok(data.token)
+  assert.equal(response.headers.get('set-cookie').includes('HttpOnly'), true)
+  assert.equal(Object.prototype.hasOwnProperty.call(apiData, 'token'), false)
   assert.equal(data.user.username, 'pulse.user')
   assert.equal(data.user.passwordHash, undefined)
+  assert.equal(data.user.role, 'Employee')
   assert.notEqual(users[0].passwordHash, 'secure-password-123')
 
   const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
@@ -207,7 +303,18 @@ test('registers users with a hashed password and authenticates them', async () =
     body: JSON.stringify({ username: 'PULSE.USER', password: 'secure-password-123' }),
   })
   assert.equal(loginResponse.status, 200)
-  assert.ok((await loginResponse.json()).token)
+  assert.equal(loginResponse.headers.get('set-cookie').includes('HttpOnly'), true)
+  assert.equal(Object.hasOwn(await loginResponse.json(), 'token'), false)
+
+  const meResponse = await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Cookie: `pulseworks_token=${data.token}` },
+  })
+  assert.equal(meResponse.status, 200)
+  assert.equal((await meResponse.json()).user.username, 'pulse.user')
+
+  const logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST' })
+  assert.equal(logoutResponse.status, 200)
+  assert.match(logoutResponse.headers.get('set-cookie'), /Expires=Thu, 01 Jan 1970/i)
 
   const incorrectPassword = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
@@ -228,6 +335,8 @@ test('requires authentication and scopes task data to the signed-in user', async
 
   const firstAccount = await registerAccount('first.user', 'first@example.com')
   const secondAccount = await registerAccount('second.user', 'second@example.com')
+  const taskAssignee = await registerAccount('task.assignee', 'task-assignee@example.com')
+  setRole(firstAccount, 'Admin')
   const firstHeaders = {
     Authorization: `Bearer ${firstAccount.data.token}`,
     'Content-Type': 'application/json',
@@ -237,10 +346,19 @@ test('requires authentication and scopes task data to the signed-in user', async
     title: 'Prepare release notes',
     description: 'Summarize the upcoming release.',
     assignee: 'Product team',
+    assignedTo: taskAssignee.data.user.id,
     priority: 'High',
     dueDate: '2026-12-10',
     status: 'Pending',
   }
+  const unassigned = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: firstHeaders,
+    body: JSON.stringify(Object.fromEntries(
+      Object.entries(taskInput).filter(([key]) => key !== 'assignedTo'),
+    )),
+  })
+  assert.equal(unassigned.status, 400)
   const createResponse = await fetch(`${baseUrl}/api/tasks`, {
     method: 'POST',
     headers: firstHeaders,
@@ -271,7 +389,312 @@ test('requires authentication and scopes task data to the signed-in user', async
   assert.equal(deleteResponse.status, 204)
 })
 
-test('AI task suggestions require authentication, valid prompts, and Gemini configuration', async () => {
+test('enforces role-based task access and lets employees update only assigned task status', async () => {
+  const admin = await registerAccount('rbac.admin', 'rbac-admin@example.com')
+  const employee = await registerAccount('rbac.employee', 'rbac-employee@example.com')
+  const otherEmployee = await registerAccount('rbac.other', 'rbac-other@example.com')
+  setRole(admin, 'Admin')
+  const adminHeaders = {
+    Authorization: `Bearer ${admin.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const employeeHeaders = {
+    Authorization: `Bearer ${employee.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const taskInput = {
+    title: 'Review assigned proposal',
+    description: 'Review the assigned proposal and provide feedback.',
+    assignee: 'RBAC Employee',
+    assignedTo: employee.data.user.id,
+    priority: 'High',
+    dueDate: '2026-12-10',
+    status: 'Pending',
+  }
+  const createdResponse = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify(taskInput),
+  })
+  assert.equal(createdResponse.status, 201)
+  const createdTask = await createdResponse.json()
+
+  const employeeRead = await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, { headers: employeeHeaders })
+  assert.equal(employeeRead.status, 200)
+
+  const forbiddenEdit = await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, {
+    method: 'PUT',
+    headers: employeeHeaders,
+    body: JSON.stringify({ ...taskInput, title: 'Attempt to change title', status: 'In Progress' }),
+  })
+  assert.equal(forbiddenEdit.status, 403)
+
+  const updatedResponse = await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, {
+    method: 'PUT',
+    headers: employeeHeaders,
+    body: JSON.stringify({ ...taskInput, status: 'In Progress' }),
+  })
+  assert.equal(updatedResponse.status, 200)
+  const updatedTask = await updatedResponse.json()
+  assert.equal(updatedTask.title, taskInput.title)
+  assert.equal(updatedTask.status, 'In Progress')
+
+  const adminTaskList = await fetch(`${baseUrl}/api/tasks`, { headers: adminHeaders })
+  const adminTasks = await adminTaskList.json()
+  assert.equal(adminTasks.find((task) => task.id === createdTask.id)?.status, 'In Progress')
+
+  const otherHeaders = { Authorization: `Bearer ${otherEmployee.data.token}` }
+  const privateTask = await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, { headers: otherHeaders })
+  assert.equal(privateTask.status, 404)
+
+  const forbiddenCreate = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: employeeHeaders,
+    body: JSON.stringify(taskInput),
+  })
+  assert.equal(forbiddenCreate.status, 403)
+})
+
+test('requires task assignees to belong to the selected team and project', async () => {
+  const admin = await registerAccount('assignment.admin', 'assignment-admin@example.com')
+  const employee = await registerAccount('assignment.employee', 'assignment-employee@example.com')
+  const otherEmployee = await registerAccount('assignment.other', 'assignment-other@example.com')
+  setRole(admin, 'Admin')
+  const assignedTeamId = createId()
+  const otherTeamId = createId()
+  const assignedProjectId = createId()
+  const otherProjectId = createId()
+  teams.push(
+    { id: assignedTeamId, name: 'Assigned team', isActive: true, members: [employee.data.user.id] },
+    { id: otherTeamId, name: 'Other team', isActive: true, members: [otherEmployee.data.user.id] },
+  )
+  projects.push(
+    { id: assignedProjectId, name: 'Assigned project', teams: [assignedTeamId] },
+    { id: otherProjectId, name: 'Other project', teams: [otherTeamId] },
+  )
+  const headers = {
+    Authorization: `Bearer ${admin.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const taskInput = {
+    title: 'Complete team assignment',
+    description: 'Complete a task within the employee’s team and project.',
+    assignee: employee.data.user.name,
+    assignedTo: employee.data.user.id,
+    priority: 'Medium',
+    dueDate: '2026-12-10',
+    status: 'Pending',
+  }
+
+  const validAssignment = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...taskInput, team: assignedTeamId, project: assignedProjectId }),
+  })
+  assert.equal(validAssignment.status, 201)
+
+  const mismatchedTeam = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...taskInput, team: otherTeamId, project: otherProjectId }),
+  })
+  assert.equal(mismatchedTeam.status, 400)
+  assert.match((await mismatchedTeam.json()).error, /must belong to the selected team/)
+
+  const mismatchedProject = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...taskInput, project: otherProjectId }),
+  })
+  assert.equal(mismatchedProject.status, 400)
+  assert.match((await mismatchedProject.json()).error, /team linked to this project/)
+})
+
+test('prevents demoting the last active Admin', async () => {
+  for (const user of users) user.role = 'Employee'
+  const admin = await registerAccount('only.admin', 'only-admin@example.com')
+  setRole(admin, 'Admin')
+  const response = await fetch(`${baseUrl}/api/users/${admin.data.user.id}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${admin.data.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ role: 'Employee' }),
+  })
+  assert.equal(response.status, 409)
+})
+
+test('employees only see their team roster and linked project names', async () => {
+  const admin = await registerAccount('team-project.admin', 'team-project-admin@example.com')
+  const employee = await registerAccount('team-project.employee', 'team-project-employee@example.com')
+  const teammate = await registerAccount('team-project.teammate', 'team-project-teammate@example.com')
+  const outsider = await registerAccount('team-project.outsider', 'team-project-outsider@example.com')
+  setRole(admin, 'Admin')
+
+  const ownTeamId = createId()
+  const otherTeamId = createId()
+  const ownProjectId = createId()
+  const otherProjectId = createId()
+  teams.push(
+    {
+      id: ownTeamId,
+      _id: ownTeamId,
+      name: 'Product Team',
+      description: 'Internal team details',
+      leader: admin.data.user.id,
+      members: [admin.data.user.id, employee.data.user.id, teammate.data.user.id],
+      isActive: true,
+    },
+    {
+      id: otherTeamId,
+      _id: otherTeamId,
+      name: 'Finance Team',
+      leader: admin.data.user.id,
+      members: [admin.data.user.id, outsider.data.user.id],
+      isActive: true,
+    },
+  )
+  projects.push(
+    {
+      id: ownProjectId,
+      _id: ownProjectId,
+      name: 'Product Roadmap',
+      description: 'Private project description',
+      startDate: '2026-12-01',
+      endDate: '2027-01-01',
+      manager: admin.data.user.id,
+      teams: [ownTeamId],
+      status: 'Active',
+      progress: 75,
+    },
+    {
+      id: otherProjectId,
+      _id: otherProjectId,
+      name: 'Finance Forecast',
+      manager: admin.data.user.id,
+      teams: [otherTeamId],
+      status: 'Active',
+      progress: 40,
+    },
+  )
+
+  const headers = { Authorization: `Bearer ${employee.data.token}` }
+  const teamResponse = await fetch(`${baseUrl}/api/teams`, { headers })
+  assert.equal(teamResponse.status, 200)
+  const visibleTeams = await teamResponse.json()
+  assert.deepEqual(visibleTeams.map((team) => team.name), ['Product Team'])
+  assert.deepEqual(
+    visibleTeams[0].members.map((member) => member.name).sort(),
+    [employee.data.user.name, teammate.data.user.name, admin.data.user.name].sort(),
+  )
+  assert.equal(visibleTeams[0].description, undefined)
+
+  const projectResponse = await fetch(`${baseUrl}/api/projects`, { headers })
+  assert.equal(projectResponse.status, 200)
+  const visibleProjects = await projectResponse.json()
+  assert.deepEqual(visibleProjects.map((project) => project.name), ['Product Roadmap'])
+  assert.equal(visibleProjects[0].progress, undefined)
+  assert.equal(visibleProjects[0].status, undefined)
+  assert.equal(visibleProjects[0].description, undefined)
+  const filteredProjects = await fetch(`${baseUrl}/api/projects?status=Completed`, { headers })
+  assert.deepEqual((await filteredProjects.json()).map((project) => project.name), ['Product Roadmap'])
+
+  const otherProjectResponse = await fetch(`${baseUrl}/api/projects/${otherProjectId}`, { headers })
+  assert.equal(otherProjectResponse.status, 404)
+  const otherTeamResponse = await fetch(`${baseUrl}/api/teams/${otherTeamId}`, { headers })
+  assert.equal(otherTeamResponse.status, 404)
+
+  const deniedTeamCreate = await fetch(`${baseUrl}/api/teams`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(deniedTeamCreate.status, 403)
+  const deniedProjectCreate = await fetch(`${baseUrl}/api/projects`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(deniedProjectCreate.status, 403)
+
+  const adminHeaders = {
+    Authorization: `Bearer ${admin.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const adminTeamCreate = await fetch(`${baseUrl}/api/teams`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({}),
+  })
+  assert.equal(adminTeamCreate.status, 400)
+  const adminProjectCreate = await fetch(`${baseUrl}/api/projects`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({}),
+  })
+  assert.equal(adminProjectCreate.status, 400)
+})
+
+test('public registration cannot grant Admin and login role selection is verified', async () => {
+  const employee = await registerAccount('role.employee', 'role-employee@example.com')
+  const invalidRegistration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Role Employee',
+      username: 'role.requested.admin',
+      email: 'role-requested-admin@example.com',
+      password: 'secure-password-123',
+      role: 'Admin',
+    }),
+  })
+  assert.equal(invalidRegistration.status, 400)
+
+  const mismatchedRole = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'role.employee', password: 'secure-password-123', role: 'Admin' }),
+  })
+  assert.equal(mismatchedRole.status, 401)
+
+  const employeeHeaders = { Authorization: `Bearer ${employee.data.token}` }
+  const scopedProjects = await fetch(`${baseUrl}/api/projects`, { headers: employeeHeaders })
+  assert.equal(scopedProjects.status, 200)
+  assert.deepEqual(await scopedProjects.json(), [])
+  const adminOnlyAi = await fetch(`${baseUrl}/api/ai/summarize`, {
+    method: 'POST',
+    headers: { ...employeeHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description: 'Task summary' }),
+  })
+  assert.equal(adminOnlyAi.status, 503)
+  assert.match((await adminOnlyAi.json()).error, /GEMINI_API_KEY/)
+})
+
+test('normalizes lowercase Admin roles for login and Admin-only user lookups', async () => {
+  const account = await registerAccount('case.admin', 'case-admin@example.com')
+  setRole(account, 'admin')
+  const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: 'case.admin',
+      password: 'secure-password-123',
+      role: 'Admin',
+    }),
+  })
+  assert.equal(loginResponse.status, 200)
+  assert.equal((await loginResponse.json()).user.role, 'Admin')
+
+  const token = loginResponse.headers.get('set-cookie')?.match(/pulseworks_token=([^;]+)/)?.[1]
+  const userResponse = await fetch(`${baseUrl}/api/users/${account.data.user.id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  assert.equal(userResponse.status, 200)
+  assert.equal((await userResponse.json()).role, 'Admin')
+})
+
+test('AI task suggestions are available to authenticated users and validate prompts and Gemini configuration', async () => {
   const anonymousResponse = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -280,6 +703,15 @@ test('AI task suggestions require authentication, valid prompts, and Gemini conf
   assert.equal(anonymousResponse.status, 401)
 
   const account = await registerAccount('ai.user', 'ai@example.com')
+  const employeeHeaders = { Authorization: `Bearer ${account.data.token}` }
+  const employeeAiRequest = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
+    method: 'POST',
+    headers: { ...employeeHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Prepare a project launch checklist' }),
+  })
+  assert.equal(employeeAiRequest.status, 503)
+  assert.match((await employeeAiRequest.json()).error, /GEMINI_API_KEY/)
+  setRole(account, 'Admin')
   const headers = {
     Authorization: `Bearer ${account.data.token}`,
     'Content-Type': 'application/json',
@@ -314,6 +746,9 @@ test('AI task suggestions require authentication, valid prompts, and Gemini conf
 
 test('stores Cloudinary upload URLs in MongoDB and links them to tasks', async () => {
   const { data: account } = await registerAccount('attachment.user', 'attachment@example.com')
+  const accountRecord = { data: { user: account.user } }
+  setRole(accountRecord, 'Admin')
+  const assignee = await registerAccount('attachment.assignee', 'attachment-assignee@example.com')
   const headers = { Authorization: `Bearer ${account.token}` }
   const fileBytes = Buffer.from('test image bytes')
   const formData = new FormData()
@@ -345,6 +780,7 @@ test('stores Cloudinary upload URLs in MongoDB and links them to tasks', async (
     title: 'Review project roadmap',
     description: 'Review the attached roadmap.',
     assignee: 'Product team',
+    assignedTo: assignee.data.user.id,
     priority: 'Medium',
     dueDate: '2026-12-10',
     status: 'Pending',
@@ -383,6 +819,7 @@ test('rejects duplicate usernames and invalid auth/task input', async () => {
   assert.equal(invalidRegistration.status, 400)
 
   const { data: account } = await registerAccount('task.user', 'task@example.com')
+  setRole({ data: account }, 'Admin')
   const invalidTaskDate = await fetch(`${baseUrl}/api/tasks`, {
     method: 'POST',
     headers: {

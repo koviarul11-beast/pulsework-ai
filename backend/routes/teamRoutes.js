@@ -7,8 +7,8 @@ const router = express.Router()
 router.use(authenticate)
 router.get('/', controller.listTeams)
 router.get('/:id', controller.getTeam)
-router.post('/', authorize('Admin', 'Manager'), controller.createTeam)
-router.put('/:id', authorize('Admin', 'Manager'), controller.updateTeam)
+router.post('/', authorize('Admin'), controller.createTeam)
+router.put('/:id', authorize('Admin'), controller.updateTeam)
 router.delete('/:id', authorize('Admin'), controller.deleteTeam)
 
 module.exports = router

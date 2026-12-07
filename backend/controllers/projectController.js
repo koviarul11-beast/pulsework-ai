@@ -1,13 +1,22 @@
 const mongoose = require('mongoose')
 const Project = require('../models/Project')
 const Task = require('../models/Task')
+const Team = require('../models/Team')
+const User = require('../models/User')
+const { getTeamIds, canAccessProject } = require('../utils/accessScope')
+const effectiveRole = require('../utils/effectiveRole')
 
 async function listProjects(req, res) {
   const filter = {}
-  if (req.query.status) filter.status = req.query.status
-  if (req.user.role === 'Manager') filter.manager = req.user.id
-  if (req.user.role === 'Employee') filter.$or = [{ teams: { $in: req.user.teams || [] } }, { manager: req.user.id }]
+  if (req.user.role === 'Admin' && req.query.status) filter.status = req.query.status
+  if (req.user.role === 'Employee') {
+    const teamIds = await getTeamIds(req.user)
+    filter.teams = { $in: teamIds }
+  }
   const projects = await Project.find(filter).populate('manager', 'name username role').populate('teams', 'name')
+  if (req.user.role === 'Employee') {
+    return res.json(projects.map(serializeEmployeeProject))
+  }
   const result = await Promise.all(projects.map(async (project) => {
     const tasks = await Task.find({ project: project._id })
     const completed = tasks.filter((task) => task.status === 'Completed').length
@@ -21,26 +30,106 @@ async function getProject(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid project ID.' })
   const project = await Project.findById(req.params.id).populate('manager', 'name username role').populate('teams', 'name')
   if (!project) return res.status(404).json({ error: 'Project not found.' })
+  if (!await canAccessProject(req.user, project)) return res.status(404).json({ error: 'Project not found.' })
+  if (req.user.role === 'Employee') return res.json(serializeEmployeeProject(project))
   return res.json(project)
 }
 
 async function createProject(req, res) {
-  const project = await Project.create(req.body)
+  const { name, description = '', startDate, endDate, status = 'Planning', teams = [] } = req.body
+  if (typeof name !== 'string' || name.trim().length < 2) {
+    return res.status(400).json({ error: 'Project name must contain at least 2 characters.' })
+  }
+  if (!isValidDate(startDate) || !isValidDate(endDate) || endDate < startDate) {
+    return res.status(400).json({ error: 'Project dates must be valid and the end date cannot precede the start date.' })
+  }
+  if (!Array.isArray(teams) || teams.some((id) => !mongoose.isValidObjectId(id))) {
+    return res.status(400).json({ error: 'Project teams must be a list of valid team IDs.' })
+  }
+  if (!['Planning', 'Active', 'On Hold', 'Completed'].includes(status)) {
+    return res.status(400).json({ error: 'Invalid project status.' })
+  }
+  const managerId = req.body.manager || req.user.id
+  if (!mongoose.isValidObjectId(managerId)) {
+    return res.status(400).json({ error: 'An active project manager is required.' })
+  }
+  const manager = await User.findById(managerId)
+  if (!manager || effectiveRole(manager.role) !== 'Admin' || manager.isActive === false) {
+    return res.status(400).json({ error: 'Project manager must be an active Admin.' })
+  }
+  const uniqueTeams = [...new Set(teams.map(String))]
+  const teamFilter = { _id: { $in: uniqueTeams }, isActive: true }
+  const validTeams = await Team.find(teamFilter).select('_id')
+  if (validTeams.length !== uniqueTeams.length) {
+    return res.status(403).json({ error: 'You can only assign active teams within your management scope.' })
+  }
+  const project = await Project.create({
+    name: name.trim(), description, startDate, endDate, status,
+    manager: managerId, teams: uniqueTeams,
+  })
   return res.status(201).json(project)
 }
 
 async function updateProject(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid project ID.' })
-  const project = await Project.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true })
+  const existingProject = await Project.findById(req.params.id)
+  if (!existingProject) return res.status(404).json({ error: 'Project not found.' })
+  const update = {}
+  for (const key of ['name', 'description', 'startDate', 'endDate', 'status', 'teams']) {
+    if (req.body[key] !== undefined) update[key] = req.body[key]
+  }
+  if (req.user.role === 'Admin' && req.body.manager !== undefined) update.manager = req.body.manager
+  if (update.teams !== undefined) {
+    if (!Array.isArray(update.teams) || update.teams.some((id) => !mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: 'Project teams must be a list of valid team IDs.' })
+    }
+    update.teams = [...new Set(update.teams.map(String))]
+    const teamFilter = { _id: { $in: update.teams }, isActive: true }
+    const validTeams = await Team.find(teamFilter).select('_id')
+    if (validTeams.length !== update.teams.length) {
+      return res.status(403).json({ error: 'You can only assign active teams within your management scope.' })
+    }
+  }
+  const startDate = update.startDate || existingProject.startDate
+  const endDate = update.endDate || existingProject.endDate
+  if (!isValidDate(startDate) || !isValidDate(endDate) || endDate < startDate) {
+    return res.status(400).json({ error: 'Project dates must be valid and the end date cannot precede the start date.' })
+  }
+  if (update.status && !['Planning', 'Active', 'On Hold', 'Completed'].includes(update.status)) {
+    return res.status(400).json({ error: 'Invalid project status.' })
+  }
+  if (update.manager !== undefined) {
+    const manager = await User.findById(update.manager)
+    if (!manager || effectiveRole(manager.role) !== 'Admin' || manager.isActive === false) {
+      return res.status(400).json({ error: 'Project manager must be an active Admin.' })
+    }
+  }
+  const project = await Project.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })
   if (!project) return res.status(404).json({ error: 'Project not found.' })
   return res.json(project)
 }
 
 async function deleteProject(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid project ID.' })
+  if (await Task.countDocuments({ project: req.params.id })) {
+    return res.status(409).json({ error: 'Reassign or remove this project from its tasks before deleting it.' })
+  }
   const project = await Project.findByIdAndDelete(req.params.id)
   if (!project) return res.status(404).json({ error: 'Project not found.' })
   return res.status(204).end()
+}
+
+function isValidDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function serializeEmployeeProject(project) {
+  return {
+    id: project.id || project._id.toString(),
+    name: project.name,
+  }
 }
 
 module.exports = { listProjects, getProject, createProject, updateProject, deleteProject }

@@ -203,6 +203,14 @@ button { cursor: pointer; }
 .stat-rose { background: #f7e8e5; color: #b76f67; }
 .stat-gold { background: #f5ecd9; color: #ad8344; }
 .stat-peach { background: #f4e9df; color: #b17e59; }
+.employee-progress-card { margin-top: 15px; border: 1px solid #eee7e2; border-radius: 8px; background: #fffdfa; }
+.employee-progress-card > .app-card-content { padding: 18px 20px; }
+.employee-progress-heading { display: flex; align-items: center; justify-content: space-between; }
+.employee-progress-heading h3 { margin: 6px 0 0; color: #3a322e; font-family: Georgia, serif; font-size: 15px; font-weight: 500; }
+.employee-progress-heading > strong { color: #a87948; font-size: 18px; }
+.employee-progress-track { height: 7px; margin-top: 13px; overflow: hidden; border-radius: 10px; background: #f0ebe6; }
+.employee-progress-track > span { display: block; height: 100%; border-radius: inherit; background: #94a487; transition: width .2s ease; }
+.employee-progress-card p { margin: 7px 0 0; color: #968b83; font-size: 9px; }
 .dashboard-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; margin-top: 15px; }
 .dashboard-card > .app-card-content { min-height: 260px; padding: 20px; }
 .card-heading { display: flex; align-items: center; justify-content: space-between; }
@@ -216,6 +224,11 @@ button { cursor: pointer; }
 .empty-tasks .button { height: 29px; padding: 0 10px; gap: 7px; border-color: #eae0d7; color: #776c62; font-size: 9px; }
 .api-feedback { margin: 29px 0; color: #968b82; font-size: 10px; text-align: center; }
 .recent-task-list { margin-top: 17px; }
+.recent-task-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid #f0ebe6; }
+.recent-task-row .recent-task { flex: 1; border-top: 0; }
+.employee-status-form { display: flex; align-items: center; gap: 6px; }
+.employee-status-form .app-select { width: 125px; min-height: 32px; font-size: 9px; }
+.employee-status-form .button { min-height: 32px; padding: 0 9px; font-size: 9px; }
 .recent-task { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid #f0ebe6; }
 .task-status-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #d2a462; }
 .status-in-progress { background: #c68e69; }.status-completed { background: #94a487; }
@@ -242,6 +255,9 @@ button { cursor: pointer; }
 .ai-task-button { min-height: 36px; }
 .ai-task-feedback { margin: 8px 0 0; color: #a65d54; font-size: 9px; }
 .ai-task-success { color: #638569; }
+.employee-ai-draft { display: grid; gap: 5px; }
+.employee-ai-draft p { margin: 0; color: #638569; line-height: 1.5; }
+.employee-ai-draft small { color: #887a70; }
 .task-form { display: grid; gap: 18px; padding-top: 21px; }
 .required-mark { color: #c17e69; font-size: 10px; }
 .task-fields-row { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
@@ -281,6 +297,16 @@ button { cursor: pointer; }
 .task-filter .app-select { min-height: 39px; }
 .task-list-toolbar > .button { min-height: 39px; }
 .managed-task-list { display: grid; gap: 9px; }
+.management-form-card, .management-list-card { margin-bottom: 15px; }
+.member-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; padding: 14px; border: 1px solid #eee7e2; border-radius: 6px; }
+.member-picker legend { padding: 0 5px; color: #514943; font-size: 10px; font-weight: 650; }
+.member-option { display: flex; align-items: center; gap: 8px; color: #514943; font-size: 10px; }
+.member-option input { accent-color: #b98550; }
+.member-option small { margin-left: 4px; color: #9a9089; }
+.team-project-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.employee-team-card { margin-top: 16px; padding-top: 13px; border-top: 1px solid #f0ebe6; }
+.employee-team-card h4 { margin: 0; color: #514943; font-size: 11px; }
+.employee-team-card ul, .employee-project-list { display: grid; gap: 8px; margin: 10px 0 0; padding-left: 18px; color: #817973; font-size: 10px; }
 .managed-task-card > .app-card-content { display: flex; min-height: 76px; align-items: center; gap: 13px; padding: 15px 19px; }
 .managed-task-card .task-status-dot { width: 8px; height: 8px; }
 .managed-task-copy { display: grid; flex: 1; min-width: 0; gap: 5px; }
@@ -310,6 +336,8 @@ button { cursor: pointer; }
 .detail-label { color: #9b8e82; font-size: 8px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 .task-detail-grid section > p { margin: 8px 0 0; color: #514943; font-size: 11px; line-height: 1.65; }
 .task-detail-grid .task-description { max-width: 560px; white-space: pre-wrap; }
+.task-ai-summary .button { min-height: 34px; margin-top: 10px; padding: 0 12px; font-size: 10px; }
+.task-ai-summary .task-ai-summary-text { margin-top: 8px; }
 .task-edit-back { display: inline-block; margin-bottom: 14px; }
 .task-edit-card { max-width: 760px; }
 .task-edit-card > .app-card-content { padding: 25px 28px; }

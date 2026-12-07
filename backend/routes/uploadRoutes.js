@@ -1,6 +1,7 @@
 const express = require('express')
 const multer = require('multer')
 const authenticate = require('../middleware/authenticate')
+const authorize = require('../middleware/authorize')
 const { uploadFile } = require('../controllers/uploadController')
 
 const router = express.Router()
@@ -27,6 +28,7 @@ const upload = multer({
 })
 
 router.use(authenticate)
+router.use(authorize('Admin'))
 router.post('/', upload.single('file'), uploadFile)
 
 module.exports = router

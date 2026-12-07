@@ -6,9 +6,3 @@ export const api = axios.create({
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
   withCredentials: true,
 })
-
-api.interceptors.request.use((config) => {
-  const token = window.sessionStorage.getItem('pulseworks.authToken')
-  if (token) config.headers.Authorization = `Bearer ${token}`
-  return config
-})

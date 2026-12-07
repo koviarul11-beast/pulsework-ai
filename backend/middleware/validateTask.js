@@ -1,7 +1,7 @@
 const mongoose = require('mongoose')
 
 const priorities = new Set(['Low', 'Medium', 'High'])
-const statuses = new Set(['Pending', 'In Progress', 'In Review', 'Completed'])
+const statuses = new Set(['Pending', 'In Progress', 'Completed'])
 
 function isValidDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -10,7 +10,7 @@ function isValidDate(value) {
 }
 
 function validateTask(req, res, next) {
-  const { title, description, assignee, priority, dueDate, status, attachment } = req.body ?? {}
+  const { title, description, assignee, priority, dueDate, status, attachment, assignedTo, project, team } = req.body ?? {}
 
   if (typeof title !== 'string' || title.trim().length < 3) {
     return res.status(400).json({ error: 'Task title must contain at least 3 characters.' })
@@ -29,6 +29,11 @@ function validateTask(req, res, next) {
   }
   if (!statuses.has(status)) {
     return res.status(400).json({ error: 'Choose a valid task status.' })
+  }
+  for (const [label, value] of [['Assignee', assignedTo], ['Project', project], ['Team', team]]) {
+    if (value !== undefined && value !== null && !mongoose.isValidObjectId(value)) {
+      return res.status(400).json({ error: `${label} must be a valid ID.` })
+    }
   }
 
   let taskAttachment
@@ -68,6 +73,9 @@ function validateTask(req, res, next) {
     priority,
     dueDate,
     status,
+    ...(assignedTo ? { assignedTo } : {}),
+    ...(Object.prototype.hasOwnProperty.call(req.body, 'project') ? { project: project || null } : {}),
+    ...(Object.prototype.hasOwnProperty.call(req.body, 'team') ? { team: team || null } : {}),
     ...(attachmentProvided ? { attachment: taskAttachment } : {}),
   }
   return next()

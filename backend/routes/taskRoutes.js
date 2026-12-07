@@ -9,7 +9,7 @@ const router = express.Router()
 router.use(authenticate)
 router.get('/', taskController.listTasks)
 router.get('/:id', taskController.getTask)
-router.post('/', authorize('Admin', 'Manager'), validateTask, taskController.createTask)
+router.post('/', authorize('Admin'), validateTask, taskController.createTask)
 router.put('/:id', validateTask, taskController.updateTask)
 router.delete('/:id', authorize('Admin'), taskController.deleteTask)
 

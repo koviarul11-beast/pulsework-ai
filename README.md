@@ -35,13 +35,15 @@ You need Node.js and a MongoDB server (local MongoDB or MongoDB Atlas).
 
 Run backend tests with `Set-Location .\backend; npm test`. Run frontend checks from the project folder with `npm run lint` and `npm run build`.
 
+Public registration creates an Employee account. To enable the first Admin, register that account and run `npm run make-admin -- your-username` from `backend/`. Admins can then grant Admin access to other accounts from `/admin/users`.
+
 ## API
 
 - `GET /api/health` — API health check
 - `/api/tasks` — task list and CRUD
 - `POST /api/ai/task-suggestion` — draft task details with Gemini (requires authentication and `GEMINI_API_KEY`)
 
-Registration and login create user accounts with bcrypt-hashed passwords and return a seven-day JWT. Task routes require that token and each account only sees its own tasks. Password reset is still frontend-only.
+Registration and login create user accounts with bcrypt-hashed passwords and set a seven-day JWT in an HttpOnly cookie. Public signups are Employees; Admin access is granted by an existing Admin or the backend CLI. Admins manage users, teams, projects, and task assignments. Employees see assigned task details and update only their status; they can also see their team roster and the names of projects linked to their teams, but not other employees' task progress. Both roles can use Gemini-powered AI task suggestions and summaries; the API key stays in the backend environment. Browser code does not receive or store the JWT. Password reset is still frontend-only.
 
 The task creation form includes an optional AI drafting helper. Describe a task, review the suggested fields, and submit it as usual.
 
@@ -49,7 +51,12 @@ The task creation form includes an optional AI drafting helper. Describe a task,
 
 - `/` — landing page
 - `/login`, `/register`, `/forgot-password` — account UI
-- `/dashboard` — workspace overview and task summary
+- `/admin` — Admin dashboard and task controls
+- `/admin/users` — Admin-only account role and activation management
+- `/admin/teams` — Admin-only team creation and membership management
+- `/admin/projects` — Admin-only project creation and team assignment
+- `/employee` — Employee dashboard for assigned tasks
+- `/employee/team-projects` — Employee's team roster and linked project names
 - `/tasks` — searchable and filterable task list
 - `/tasks/new` — create a task
 - `/tasks/:taskId` — task details and deletion

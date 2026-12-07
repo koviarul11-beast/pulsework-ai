@@ -8,7 +8,7 @@ function isValidPassword(password) {
 }
 
 function validateRegistration(req, res, next) {
-  const { name, username, email, password } = req.body ?? {}
+  const { name, username, email, password, role } = req.body ?? {}
 
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
     return res.status(400).json({ error: 'Name must be between 2 and 80 characters.' })
@@ -22,6 +22,9 @@ function validateRegistration(req, res, next) {
   if (!isValidPassword(password)) {
     return res.status(400).json({ error: 'Password must be at least 8 characters and no more than 72 UTF-8 bytes.' })
   }
+  if (role !== undefined && role !== 'Employee') {
+    return res.status(400).json({ error: 'Public registration is limited to the Employee role.' })
+  }
 
   req.authInput = {
     name: name.trim(),
@@ -33,7 +36,7 @@ function validateRegistration(req, res, next) {
 }
 
 function validateLogin(req, res, next) {
-  const { username, password } = req.body ?? {}
+  const { username, password, role } = req.body ?? {}
 
   if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Username and password are required.' })
@@ -41,8 +44,11 @@ function validateLogin(req, res, next) {
   if (Buffer.byteLength(password, 'utf8') > 72) {
     return res.status(400).json({ error: 'Invalid username or password.' })
   }
+  if (role !== undefined && !['Admin', 'Employee'].includes(role)) {
+    return res.status(400).json({ error: 'Choose a valid account role.' })
+  }
 
-  req.authInput = { username: username.trim().toLowerCase(), password }
+  req.authInput = { username: username.trim().toLowerCase(), password, role }
   return next()
 }
 
