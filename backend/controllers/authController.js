@@ -15,16 +15,29 @@ function publicUser(user) {
     name: user.name,
     username: user.username,
     email: user.email,
+    role: user.role || 'Employee',
+    isActive: user.isActive !== false,
   }
+}
+
+function setAuthCookie(res, token) {
+  res.cookie('pulseworks_token', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  })
 }
 
 async function register(req, res) {
   const { name, username, email, password } = req.authInput
   const passwordHash = await bcrypt.hash(password, passwordRounds)
   const user = await User.create({ name, username, email, passwordHash })
+  const token = createToken(user)
+  setAuthCookie(res, token)
 
   return res.status(201).json({
-    token: createToken(user),
+    token,
     user: publicUser(user),
   })
 }
@@ -33,14 +46,31 @@ async function login(req, res) {
   const { username, password } = req.authInput
   const user = await User.findOne({ username }).select('+passwordHash')
 
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+  if (!user || user.isActive === false || !(await bcrypt.compare(password, user.passwordHash))) {
     return res.status(401).json({ error: 'Invalid username or password.' })
   }
 
+  const token = createToken(user)
+  setAuthCookie(res, token)
   return res.json({
-    token: createToken(user),
+    token,
     user: publicUser(user),
   })
 }
 
-module.exports = { register, login }
+async function me(req, res) {
+  const user = await User.findById(req.user.id)
+  if (!user) return res.status(401).json({ error: 'Your account is no longer available.' })
+  return res.json({ user: publicUser(user) })
+}
+
+function logout(_req, res) {
+  res.clearCookie('pulseworks_token', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  })
+  return res.json({ message: 'Signed out successfully.' })
+}
+
+module.exports = { register, login, me, logout }

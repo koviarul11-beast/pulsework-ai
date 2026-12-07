@@ -30,6 +30,14 @@ The default API URL is `http://localhost:5000`. The frontend runs at `http://loc
 | GET | `/api/health` | Health check |
 | POST | `/api/auth/register` | Create an account with name, username, email, and password |
 | POST | `/api/auth/login` | Sign in with username and password |
+| POST | `/api/auth/logout` | Clear the HttpOnly authentication cookie |
+| GET | `/api/auth/me` | Return the authenticated user |
+| POST | `/api/ai/task-suggestion` | Generate a task suggestion (authenticated; limited to 100 requests per IP every 15 minutes) |
+| POST | `/api/ai/summarize` | Generate a concise AI task summary |
+| GET | `/api/users` | List users (Admin only) |
+| GET, POST | `/api/teams` | View or create teams |
+| GET, POST | `/api/projects` | View or create projects |
+| GET | `/api/dashboard` | Return role-aware dashboard totals |
 
 Task endpoints:
 

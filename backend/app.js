@@ -1,10 +1,15 @@
 const express = require('express')
+const cookieParser = require('cookie-parser')
 const corsMiddleware = require('./config/corsConfig')
 const helmetMiddleware = require('./config/helmetConfig')
 const authRoutes = require('./routes/authRoutes')
 const taskRoutes = require('./routes/taskRoutes')
 const uploadRoutes = require('./routes/uploadRoutes')
 const aiRoutes = require('./routes/aiRoutes')
+const userRoutes = require('./routes/userRoutes')
+const teamRoutes = require('./routes/teamRoutes')
+const projectRoutes = require('./routes/projectRoutes')
+const dashboardRoutes = require('./routes/dashboardRoutes')
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler')
 
 function createApp() {
@@ -12,6 +17,7 @@ function createApp() {
 
   app.use(helmetMiddleware)
   app.use(corsMiddleware)
+  app.use(cookieParser())
   app.use(express.json({ limit: '10kb' }))
 
   app.get('/', (_req, res) => {
@@ -31,6 +37,10 @@ function createApp() {
   app.use('/api/tasks', taskRoutes)
   app.use('/api/uploads', uploadRoutes)
   app.use('/api/ai', aiRoutes)
+  app.use('/api/users', userRoutes)
+  app.use('/api/teams', teamRoutes)
+  app.use('/api/projects', projectRoutes)
+  app.use('/api/dashboard', dashboardRoutes)
   app.use(notFoundHandler)
   app.use(errorHandler)
 

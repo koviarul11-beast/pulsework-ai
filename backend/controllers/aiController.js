@@ -1,4 +1,5 @@
 const { GoogleGenAI } = require('@google/genai')
+const sanitizeAiText = require('../utils/sanitizeAiText')
 
 const taskSchema = {
   type: 'OBJECT',
@@ -20,7 +21,7 @@ function isValidDate(value) {
 }
 
 async function suggestTask(req, res) {
-  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+  const prompt = sanitizeAiText(req.body?.prompt)
   if (!prompt || prompt.length > 500) {
     return res.status(400).json({ error: 'Describe the task in 1 to 500 characters.' })
   }
@@ -41,7 +42,14 @@ async function suggestTask(req, res) {
       },
     })
 
-    const task = JSON.parse(response.text)
+    const generatedTask = JSON.parse(response.text)
+    const task = {
+      title: sanitizeAiText(generatedTask?.title),
+      description: sanitizeAiText(generatedTask?.description),
+      assignee: sanitizeAiText(generatedTask?.assignee),
+      priority: sanitizeAiText(generatedTask?.priority),
+      dueDate: sanitizeAiText(generatedTask?.dueDate),
+    }
     if (
       typeof task.title !== 'string' || task.title.trim().length < 3 || task.title.length > 120
       || typeof task.description !== 'string' || !task.description.trim() || task.description.length > 1000
@@ -76,4 +84,26 @@ async function suggestTask(req, res) {
   }
 }
 
-module.exports = { suggestTask }
+async function summarizeTask(req, res) {
+  const description = sanitizeAiText(req.body?.description)
+  if (!description || description.length > 5000) {
+    return res.status(400).json({ error: 'Provide a task description between 1 and 5000 characters.' })
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({ error: 'AI summarization is not configured. Add GEMINI_API_KEY to the backend environment.' })
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: `Summarize this task description in 2 concise sentences. Highlight the objective and important activities. Description: ${description}`,
+    })
+    return res.json({ summary: sanitizeAiText(response.text) })
+  } catch (error) {
+    console.error('AI task summarization failed:', error)
+    return res.status(502).json({ error: 'Gemini could not summarize the task. Please try again.' })
+  }
+}
+
+module.exports = { suggestTask, summarizeTask }

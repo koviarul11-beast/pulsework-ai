@@ -6,7 +6,10 @@ const taskSchema = new mongoose.Schema({
   assignee: { type: String, required: true, trim: true },
   priority: { type: String, required: true, enum: ['Low', 'Medium', 'High'] },
   dueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
-  status: { type: String, required: true, enum: ['Pending', 'In Progress', 'Completed'] },
+  status: { type: String, required: true, enum: ['Pending', 'In Progress', 'In Review', 'Completed'] },
+  project: { type: mongoose.Schema.Types.ObjectId, ref: 'Project' },
+  team: { type: mongoose.Schema.Types.ObjectId, ref: 'Team' },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   attachment: {
     uploadId: { type: mongoose.Schema.Types.ObjectId, ref: 'Upload' },
     url: { type: String, trim: true },

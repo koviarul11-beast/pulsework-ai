@@ -11,8 +11,19 @@ function isValidId(value, res) {
 }
 
 async function listTasks(req, res) {
-  const tasks = await Task.find({ owner: req.user.id }).sort({ createdAt: 1 })
-  res.json(tasks)
+  const role = req.user.role || 'Employee'
+  let filter = role === 'Admin' ? {} : role === 'Manager' ? {} : { owner: req.user.id }
+  if (req.query.status) filter.status = req.query.status
+  if (req.query.search) {
+    filter.$and = [{ $or: [
+      { title: { $regex: req.query.search, $options: 'i' } },
+      { description: { $regex: req.query.search, $options: 'i' } },
+    ] }]
+  }
+  const page = Math.max(1, Number(req.query.page) || 1)
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20))
+  const tasks = await Task.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit)
+  return res.json(tasks)
 }
 
 async function getTask(req, res) {

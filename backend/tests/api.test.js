@@ -5,6 +5,7 @@ const cloudinary = require('cloudinary').v2
 const Task = require('../models/Task')
 const Upload = require('../models/Upload')
 const User = require('../models/User')
+const sanitizeAiText = require('../utils/sanitizeAiText')
 
 let server
 let baseUrl
@@ -48,7 +49,7 @@ function mockUserModel() {
       throw error
     }
 
-    const user = { id: createId(), ...data }
+    const user = { id: createId(), role: 'Admin', isActive: true, ...data }
     users.push(user)
     return user
   }
@@ -162,6 +163,13 @@ after(async () => {
   delete process.env.GEMINI_API_KEY
 })
 
+test('sanitizes AI text by removing HTML and scripts', () => {
+  assert.equal(
+    sanitizeAiText('Prepare <b>release</b><script>alert("xss")</script> notes'),
+    'Prepare release notes',
+  )
+})
+
 test('sets Helmet headers and restricts CORS to the configured frontend', async () => {
   const allowed = await fetch(`${baseUrl}/api/health`, {
     headers: { Origin: 'http://localhost:5173' },
@@ -212,6 +220,11 @@ test('registers users with a hashed password and authenticates them', async () =
 test('requires authentication and scopes task data to the signed-in user', async () => {
   const anonymousResponse = await fetch(`${baseUrl}/api/tasks`)
   assert.equal(anonymousResponse.status, 401)
+
+  const invalidTokenResponse = await fetch(`${baseUrl}/api/tasks`, {
+    headers: { Authorization: 'Bearer invalid.token.value' },
+  })
+  assert.equal(invalidTokenResponse.status, 401)
 
   const firstAccount = await registerAccount('first.user', 'first@example.com')
   const secondAccount = await registerAccount('second.user', 'second@example.com')
@@ -285,6 +298,18 @@ test('AI task suggestions require authentication, valid prompts, and Gemini conf
   })
   assert.equal(unconfigured.status, 503)
   assert.match((await unconfigured.json()).error, /GEMINI_API_KEY/)
+
+  let limited
+  for (let request = 0; request < 99; request += 1) {
+    limited = await fetch(`${baseUrl}/api/ai/task-suggestion`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt: 'Prepare a project launch checklist' }),
+    })
+  }
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('ratelimit-limit'), '100')
+  assert.match((await limited.json()).error, /Too many AI requests/)
 })
 
 test('stores Cloudinary upload URLs in MongoDB and links them to tasks', async () => {

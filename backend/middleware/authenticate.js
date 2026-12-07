@@ -4,7 +4,8 @@ const { getJwtSecret } = require('../config/authConfig')
 
 async function authenticate(req, res, next) {
   const authorization = req.get('authorization')
-  const token = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]
+  const bearerToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]
+  const token = req.cookies?.pulseworks_token || bearerToken
   if (!token) return res.status(401).json({ error: 'Authentication is required.' })
 
   let payload
@@ -15,9 +16,9 @@ async function authenticate(req, res, next) {
   }
 
   const user = await User.findById(payload.sub)
-  if (!user) return res.status(401).json({ error: 'Your account is no longer available.' })
+  if (!user || user.isActive === false) return res.status(401).json({ error: 'Your account is no longer available.' })
 
-  req.user = { id: user.id }
+  req.user = user
   return next()
 }
 

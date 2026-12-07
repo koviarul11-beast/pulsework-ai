@@ -13,6 +13,8 @@ const userSchema = new mongoose.Schema({
   },
   email: { type: String, required: true, trim: true, lowercase: true, unique: true },
   passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ['Admin', 'Manager', 'Employee'], default: 'Employee' },
+  isActive: { type: Boolean, default: true },
 }, {
   timestamps: true,
   toJSON: {

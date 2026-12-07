@@ -396,7 +396,8 @@ function WorkspaceLayout({ children, title, description }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const navigate = useNavigate()
   const closeSidebar = () => setSidebarOpen(false)
-  const signOut = () => {
+  const signOut = async () => {
+    try { await api.post('/auth/logout') } catch { /* local sign-out remains safe */ }
     window.sessionStorage.removeItem('pulseworks.authToken')
     navigate('/login', { replace: true })
   }
@@ -528,7 +529,7 @@ function TaskListPage() {
         <label className="task-filter">
           <span className="sr-only">Filter tasks by status</span>
           <select className="app-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option>All statuses</option><option>Pending</option><option>In Progress</option><option>Completed</option>
+            <option>All statuses</option><option>Pending</option><option>In Progress</option><option>In Review</option><option>Completed</option>
           </select>
         </label>
         <Button className="button-dark" render={<Link to="/tasks/new" />}>New task <Plus size={16} /></Button>
@@ -787,7 +788,7 @@ function EditTaskPage() {
               <div className="field-group">
                 <Label htmlFor="edit-task-status">Task status <span className="required-mark">*</span></Label>
                 <select id="edit-task-status" className="app-select" aria-invalid={Boolean(errors.status)} {...register('status')}>
-                  <option value="">Select status</option><option>Pending</option><option>In Progress</option><option>Completed</option>
+                  <option value="">Select status</option><option>Pending</option><option>In Progress</option><option>In Review</option><option>Completed</option>
                 </select>
                 <FormError>{errors.status?.message}</FormError>
               </div>
@@ -873,8 +874,11 @@ function TaskPage() {
                   <Sparkles size={15} /> {aiState.loading ? 'Drafting…' : 'Draft task'}
                 </Button>
               </div>
+              <p className="ai-safety-note" role="note">
+                Safety active: prompts and AI drafts are sanitized; AI use is limited to 100 requests per 15 minutes.
+              </p>
               {aiState.error && <p className="ai-task-feedback" role="alert">{aiState.error}</p>}
-              {aiState.success && <p className="ai-task-feedback ai-task-success" role="status">Draft ready. Review the fields below before creating the task.</p>}
+              {aiState.success && <p className="ai-task-feedback ai-task-success" role="status">Draft ready. AI output was sanitized; review the fields below before creating the task.</p>}
             </section>
             <form className="task-form" onSubmit={handleSubmit(onSubmit)} noValidate>
               <div className="field-group">
@@ -903,7 +907,7 @@ function TaskPage() {
                 <div className="field-group">
                   <Label htmlFor="task-status">Task status <span className="required-mark">*</span></Label>
                   <select id="task-status" className="app-select" aria-invalid={Boolean(errors.status)} {...register('status')}>
-                    <option value="">Select status</option><option>Pending</option><option>In Progress</option><option>Completed</option>
+                    <option value="">Select status</option><option>Pending</option><option>In Progress</option><option>In Review</option><option>Completed</option>
                   </select>
                   <FormError>{errors.status?.message}</FormError>
                 </div>

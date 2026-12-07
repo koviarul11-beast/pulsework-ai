@@ -1,7 +1,7 @@
 const mongoose = require('mongoose')
 
 const priorities = new Set(['Low', 'Medium', 'High'])
-const statuses = new Set(['Pending', 'In Progress', 'Completed'])
+const statuses = new Set(['Pending', 'In Progress', 'In Review', 'Completed'])
 
 function isValidDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
