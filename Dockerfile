@@ -23,6 +23,8 @@ RUN npm ci --omit=dev --prefix backend
 COPY --chown=node:node backend ./backend
 COPY --from=frontend-build --chown=node:node /app/dist ./dist
 
+RUN mkdir -p /app/backend/logs && chown -R node:node /app/backend
+
 WORKDIR /app/backend
 EXPOSE 5000
 USER node
