@@ -5,6 +5,7 @@ const Project = require('../models/Project')
 const Task = require('../models/Task')
 const { getTeamIds } = require('../utils/accessScope')
 const effectiveRole = require('../utils/effectiveRole')
+const createActivity = require('../utils/createActivity')
 
 async function listTeams(req, res) {
   const teamIds = await getTeamIds(req.user)
@@ -45,6 +46,19 @@ async function createTeam(req, res) {
     return res.status(400).json({ error: 'Team members must be active employees.' })
   }
   const team = await Team.create({ name: name.trim(), description, leader, members: uniqueMembers })
+  await createActivity({
+    category: 'Team',
+    type: 'team.created',
+    message: `Team ${team.name} was created.`,
+    details: [
+      { label: 'Team', value: team.name },
+      { label: 'Members', value: String((team.members || []).length) },
+    ],
+    performedBy: req.user.id,
+    recipientIds: [team.leader, ...(team.members || [])],
+    targetTeam: team._id || team.id,
+    eventKey: `team.created:${team._id || team.id}`,
+  })
   return res.status(201).json(team)
 }
 
@@ -80,6 +94,65 @@ async function updateTeam(req, res) {
   }
   const team = await Team.findByIdAndUpdate(req.params.id, allowed, { new: true, runValidators: true })
   if (!team) return res.status(404).json({ error: 'Team not found.' })
+  const recipients = [...new Set([
+    existingTeam.leader,
+    ...(existingTeam.members || []),
+    team.leader,
+    ...(team.members || []),
+  ].map(getId).filter(Boolean))]
+  const oldMembers = new Set((existingTeam.members || []).map(getId))
+  const newMembers = new Set((team.members || []).map(getId))
+  const addedMembers = [...newMembers].filter((id) => !oldMembers.has(id))
+  const removedMembers = [...oldMembers].filter((id) => !newMembers.has(id))
+  for (const memberId of addedMembers) {
+    await createActivity({
+      category: 'Team',
+      type: 'team.member_added',
+      message: `A member was added to ${team.name}.`,
+      details: [
+        { label: 'Team', value: team.name },
+        { label: 'Change', value: 'A member was added' },
+      ],
+      performedBy: req.user.id,
+      recipientIds: recipients,
+      targetUser: memberId,
+      targetTeam: team._id || team.id,
+      eventKey: `team.member_added:${team._id || team.id}:${memberId}:${team.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
+  for (const memberId of removedMembers) {
+    await createActivity({
+      category: 'Team',
+      type: 'team.member_removed',
+      message: `A member was removed from ${team.name}.`,
+      details: [
+        { label: 'Team', value: team.name },
+        { label: 'Change', value: 'A member was removed' },
+      ],
+      performedBy: req.user.id,
+      recipientIds: recipients,
+      targetUser: memberId,
+      targetTeam: team._id || team.id,
+      eventKey: `team.member_removed:${team._id || team.id}:${memberId}:${team.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
+  const nonMemberFieldsChanged = Object.keys(allowed).some((key) => key !== 'members')
+  if (nonMemberFieldsChanged) {
+    await createActivity({
+      category: 'Team',
+      type: 'team.updated',
+      message: `Team ${team.name} was updated.`,
+      details: [
+        { label: 'Team', value: team.name },
+        { label: 'Members', value: String((team.members || []).length) },
+        { label: 'Status', value: team.isActive === false ? 'Inactive' : 'Active' },
+      ],
+      performedBy: req.user.id,
+      recipientIds: recipients,
+      targetTeam: team._id || team.id,
+      eventKey: `team.updated:${team._id || team.id}:${team.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
   return res.json(team)
 }
 
@@ -109,6 +182,16 @@ function serializeTeam(team, role) {
     leader: serializePerson(team.leader),
     members: (team.members || []).map(serializePerson).filter(Boolean),
   }
+}
+
+function getId(value) {
+  if (!value) return ''
+  if (typeof value === 'object') {
+    if (value._id) return String(value._id)
+    if (typeof value.toHexString === 'function') return value.toHexString()
+    if (value.id) return String(value.id)
+  }
+  return String(value)
 }
 
 module.exports = { listTeams, getTeam, createTeam, updateTeam, deleteTeam }

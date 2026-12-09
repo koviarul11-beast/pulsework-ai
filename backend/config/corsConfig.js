@@ -7,7 +7,7 @@ module.exports = cors({
     if (!requestOrigin) return callback(null, false)
     return callback(null, requestOrigin === frontendOrigin)
   },
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
   optionsSuccessStatus: 204,

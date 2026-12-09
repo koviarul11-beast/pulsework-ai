@@ -5,6 +5,7 @@ const Team = require('../models/Team')
 const User = require('../models/User')
 const { getTeamIds, canAccessProject } = require('../utils/accessScope')
 const effectiveRole = require('../utils/effectiveRole')
+const createActivity = require('../utils/createActivity')
 
 async function listProjects(req, res) {
   const filter = {}
@@ -67,6 +68,22 @@ async function createProject(req, res) {
     name: name.trim(), description, startDate, endDate, status,
     manager: managerId, teams: uniqueTeams,
   })
+  const recipientIds = await getProjectRecipients(uniqueTeams)
+  await createActivity({
+    category: 'Project',
+    type: 'project.created',
+    message: `Project ${project.name} was created.`,
+    details: [
+      { label: 'Project', value: project.name },
+      { label: 'Status', value: project.status },
+      { label: 'Start date', value: project.startDate },
+      { label: 'Due date', value: project.endDate },
+    ],
+    performedBy: req.user.id,
+    recipientIds,
+    targetProject: project._id || project.id,
+    eventKey: `project.created:${project._id || project.id}`,
+  })
   return res.status(201).json(project)
 }
 
@@ -106,6 +123,44 @@ async function updateProject(req, res) {
   }
   const project = await Project.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })
   if (!project) return res.status(404).json({ error: 'Project not found.' })
+  const oldTeamIds = (existingProject.teams || []).map(getId)
+  const newTeamIds = (project.teams || []).map(getId)
+  const recipientIds = await getProjectRecipients([...new Set([...oldTeamIds, ...newTeamIds])])
+  const statusChanged = update.status !== undefined && update.status !== existingProject.status
+  if (statusChanged) {
+    await createActivity({
+      category: 'Project',
+      type: 'project.status_changed',
+      message: `Project ${project.name} status changed to ${project.status}.`,
+      details: [
+        { label: 'Project', value: project.name },
+        { label: 'Previous status', value: existingProject.status },
+        { label: 'Current status', value: project.status },
+        { label: 'Due date', value: project.endDate },
+      ],
+      performedBy: req.user.id,
+      recipientIds,
+      targetProject: project._id || project.id,
+      eventKey: `project.status_changed:${project._id || project.id}:${project.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
+  else if (Object.keys(update).some((key) => key !== 'status')) {
+    await createActivity({
+      category: 'Project',
+      type: 'project.updated',
+      message: `Project ${project.name} was updated.`,
+      details: [
+        { label: 'Project', value: project.name },
+        { label: 'Status', value: project.status },
+        { label: 'Due date', value: project.endDate },
+        { label: 'Teams assigned', value: String((project.teams || []).length) },
+      ],
+      performedBy: req.user.id,
+      recipientIds,
+      targetProject: project._id || project.id,
+      eventKey: `project.updated:${project._id || project.id}:${project.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
   return res.json(project)
 }
 
@@ -130,6 +185,25 @@ function serializeEmployeeProject(project) {
     id: project.id || project._id.toString(),
     name: project.name,
   }
+}
+
+async function getProjectRecipients(teamIds) {
+  if (!teamIds.length) return []
+  const teams = await Team.find({ _id: { $in: teamIds } }).select('members leader')
+  return [...new Set(teams.flatMap((team) => [
+    team.leader,
+    ...(team.members || []),
+  ]).map(getId).filter(Boolean))]
+}
+
+function getId(value) {
+  if (!value) return ''
+  if (typeof value === 'object') {
+    if (value._id) return String(value._id)
+    if (typeof value.toHexString === 'function') return value.toHexString()
+    if (value.id) return String(value.id)
+  }
+  return String(value)
 }
 
 module.exports = { listProjects, getProject, createProject, updateProject, deleteProject }

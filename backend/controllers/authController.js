@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken')
 const User = require('../models/User')
 const { getJwtSecret } = require('../config/authConfig')
 const effectiveRole = require('../utils/effectiveRole')
+const createActivity = require('../utils/createActivity')
+const { disconnectUserSockets } = require('../utils/socketServer')
 
 const passwordRounds = 12
 
@@ -34,8 +36,24 @@ async function register(req, res) {
   const { name, username, email, password } = req.authInput
   const passwordHash = await bcrypt.hash(password, passwordRounds)
   const user = await User.create({ name, username, email, passwordHash, role: 'Employee' })
+  const admins = await User.find({ role: { $in: ['Admin', 'admin'] }, isActive: true }).select('_id')
+  await createActivity({
+    category: 'Admin',
+    type: 'user.created',
+    message: `${user.name} joined Pulseworks.`,
+    details: [
+      { label: 'User', value: user.name },
+      { label: 'Role', value: effectiveRole(user.role) },
+      { label: 'Status', value: 'Active' },
+    ],
+    performedBy: user._id || user.id,
+    recipientIds: admins.map((admin) => admin._id || admin.id),
+    targetUser: user._id || user.id,
+    eventKey: `user.created:${user._id || user.id}`,
+  })
   const token = createToken(user)
   setAuthCookie(res, token)
+  req.user = { id: user.id, role: effectiveRole(user.role) }
 
   return res.status(201).json({
     user: publicUser(user),
@@ -46,10 +64,16 @@ async function login(req, res) {
   const { username, password, role } = req.authInput
   const user = await User.findOne({ username }).select('+passwordHash')
 
-  if (!user || user.isActive === false || !(await bcrypt.compare(password, user.passwordHash))
+  if (!user || !(await bcrypt.compare(password, user.passwordHash))
     || (role && role !== effectiveRole(user.role))) {
     return res.status(401).json({ error: 'Invalid username or password.' })
   }
+  if (user.isActive === false) {
+    return res.status(403).json({
+      error: 'Your account has been deactivated. Please contact your workspace administrator for assistance.',
+    })
+  }
+  req.user = { id: user.id, role: effectiveRole(user.role) }
 
   const token = createToken(user)
   setAuthCookie(res, token)
@@ -64,7 +88,19 @@ async function me(req, res) {
   return res.json({ user: publicUser(user) })
 }
 
-function logout(_req, res) {
+function logout(req, res) {
+  const token = req.cookies?.pulseworks_token
+  if (token) {
+    try {
+      const payload = jwt.verify(token, getJwtSecret())
+      if (payload.sub) {
+        req.user = { id: payload.sub }
+        disconnectUserSockets(payload.sub)
+      }
+    } catch (error) {
+      if (!(error instanceof jwt.JsonWebTokenError)) throw error
+    }
+  }
   res.clearCookie('pulseworks_token', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',

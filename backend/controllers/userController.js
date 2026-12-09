@@ -4,6 +4,7 @@ const Team = require('../models/Team')
 const Project = require('../models/Project')
 const Task = require('../models/Task')
 const effectiveRole = require('../utils/effectiveRole')
+const createActivity = require('../utils/createActivity')
 
 function publicUser(user) {
   return {
@@ -76,8 +77,34 @@ async function updateUser(req, res) {
   if (removesActiveAdmin && await User.countDocuments({ role: { $in: ['Admin', 'admin'] }, isActive: true }) <= 1) {
     return res.status(409).json({ error: 'The last active Admin cannot be demoted or deactivated.' })
   }
+  const statusChanged = allowed.isActive !== undefined && allowed.isActive !== existingUser.isActive
+  const roleChanged = allowed.role !== undefined && allowed.role !== existingUser.role
+  const nameChanged = allowed.name !== undefined && allowed.name !== existingUser.name
   const user = await User.findByIdAndUpdate(req.params.id, allowed, { new: true, runValidators: true })
   if (!user) return res.status(404).json({ error: 'User not found.' })
+  const adminRecipients = await User.find({ role: { $in: ['Admin', 'admin'] }, isActive: true }).select('_id')
+  const recipients = adminRecipients.map((admin) => admin._id || admin.id)
+  if (statusChanged || roleChanged || nameChanged) {
+    const type = statusChanged
+      ? (allowed.isActive ? 'user.activated' : 'user.deactivated')
+      : 'user.updated'
+    const action = type === 'user.activated' ? 'was activated'
+      : type === 'user.deactivated' ? 'was deactivated' : 'was updated'
+    await createActivity({
+      category: 'Admin',
+      type,
+      message: `${user.name} ${action}.`,
+      details: [
+        { label: 'User', value: user.name },
+        { label: 'Role', value: effectiveRole(user.role) },
+        { label: 'Status', value: user.isActive === false ? 'Inactive' : 'Active' },
+      ],
+      performedBy: req.user.id,
+      recipientIds: recipients,
+      targetUser: user._id || user.id,
+      eventKey: `${type}:${user._id || user.id}:${user.updatedAt?.getTime() || Date.now()}`,
+    })
+  }
   return res.json(publicUser(user))
 }
 

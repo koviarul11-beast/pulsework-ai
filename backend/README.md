@@ -1,6 +1,6 @@
 # Pulseworks Backend
 
-Express REST API for the Pulseworks AI workspace. Admins manage users, teams, projects, and task assignments. Employees see their own assigned tasks, their team roster, and project names linked to their teams; peer task details and progress remain private.
+Express REST API and Socket.IO server for the Pulseworks AI workspace. Admins manage users, teams, projects, and task assignments. Employees see their own assigned tasks, their team roster, and project names linked to their teams; peer task details and progress remain private.
 
 ## Setup
 
@@ -12,7 +12,9 @@ Copy `.env.example` to `.env`. Set `JWT_SECRET` to a random secret of at least 3
 
 Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` to enable uploads. Authenticated JPEG, PNG, WEBP, GIF, and PDF files up to 10 MB are uploaded to Cloudinary.
 
-On successful startup, the terminal prints the connected database and API URL. If MongoDB is unavailable or the URI is invalid, the server reports the connection error and does not start listening.
+On successful startup, the connected database and API URL are logged. If MongoDB is unavailable or the URI is invalid, the server logs the connection error and does not start listening.
+
+Application logs are written as daily rotated JSON files in `backend/logs/`: `application-YYYY-MM-DD.log` retains 14 days, while `error-YYYY-MM-DD.log` retains 30 days. HTTP request entries include the action type, authenticated actor ID and role (when available), method, path, status, and duration. Workspace activity entries include the actor, event type, target, and safe change details; comment text, passwords, cookies, and request bodies are not logged. Files rotate at 20 MB and are ignored by Git. Set `LOG_LEVEL` to change the logger threshold (defaults to `info`); non-production environments also print logs to the console.
 
 New registrations are Employees and cannot grant themselves Admin access. To initialize the first administrator, register that account, then run this command from `backend/`:
 
@@ -48,6 +50,9 @@ The default API URL is `http://localhost:5000`. The frontend runs at `http://loc
 | GET | `/api/projects` | Admin sees all project data; Employees see project names linked to their teams |
 | POST, PUT, DELETE | `/api/projects` | Admin-only project management |
 | GET | `/api/dashboard` | Return role-aware dashboard totals |
+| GET | `/api/activities` | Return the authenticated user's recent activity feed |
+| GET | `/api/notifications` | Return the authenticated user's recent notifications |
+| PATCH | `/api/notifications/:id/read` | Mark one of the user's notifications as read |
 
 Task endpoints:
 
@@ -58,6 +63,7 @@ Task endpoints:
 | POST | `/api/tasks` | Admin creates and assigns a task |
 | PUT | `/api/tasks/:id` | Admin edits task; assigned Employee updates status only |
 | DELETE | `/api/tasks/:id` | Admin-only task deletion |
+| GET, POST | `/api/tasks/:id/comments` | Read or add an update to an accessible task |
 
 Upload endpoints:
 
@@ -88,4 +94,6 @@ AI task suggestions and summaries are available to all authenticated users; the 
 
 Registration and login set an HttpOnly `pulseworks_token` cookie; the JWT is not returned in JSON or exposed to frontend JavaScript. Browser requests use credentials. The API also accepts bearer tokens for compatible non-browser clients that already have a valid JWT. Passwords are stored as bcrypt hashes and never returned by the API; JWTs expire after seven days.
 
-Helmet security headers are enabled for all responses. CORS permits only the configured frontend origin and the GET, POST, PUT, and DELETE methods. Browser preflight requests are handled by the CORS middleware.
+The Socket.IO endpoint shares the API server and authenticates the same HttpOnly JWT cookie. Connected accounts join private user rooms and their team rooms. Relevant activity is written per recipient to the `activities` collection before it is emitted as a `notification` socket event. Signing out disconnects the browser socket; activity history and unread notification state are available through the endpoints above.
+
+Helmet security headers are enabled for all responses. CORS permits only the configured frontend origin and the GET, POST, PUT, PATCH, and DELETE methods. Browser preflight requests are handled by the CORS middleware.

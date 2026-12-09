@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { io } from 'socket.io-client'
 import { api } from '@/lib/api'
 import { AuthContext } from '@/lib/authContext'
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [socket, setSocket] = useState(null)
   const authRequestId = useRef(0)
 
   const updateUser = (nextUser) => {
@@ -28,8 +30,22 @@ export function AuthProvider({ children }) {
     return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    if (!user?.id) return undefined
+
+    const apiUrl = new URL(api.defaults.baseURL, window.location.origin)
+    const connection = io(apiUrl.origin, { withCredentials: true })
+    const handleConnect = () => setSocket(connection)
+    const handleDisconnect = () => setSocket((current) => current === connection ? null : current)
+    connection.on('connect', handleConnect)
+    connection.on('disconnect', handleDisconnect)
+    return () => {
+      connection.disconnect()
+    }
+  }, [user?.id])
+
   return (
-    <AuthContext.Provider value={{ user, setUser: updateUser, loading }}>
+    <AuthContext.Provider value={{ user, setUser: updateUser, loading, socket }}>
       {children}
     </AuthContext.Provider>
   )

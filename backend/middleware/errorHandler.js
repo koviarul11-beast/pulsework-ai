@@ -1,3 +1,5 @@
+const logger = require('../config/logger')
+
 function notFoundHandler(_req, res) {
   res.status(404).json({ error: 'Route not found.' })
 }
@@ -30,7 +32,10 @@ function errorHandler(error, _req, res, _next) {
     return res.status(400).json({ error: error.message })
   }
 
-  console.error('Unhandled API error:', error)
+  logger.error('Unhandled API error', {
+    message: error.message,
+    stack: error.stack,
+  })
   return res.status(500).json({ error: 'Internal server error.' })
 }
 

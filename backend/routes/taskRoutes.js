@@ -8,6 +8,8 @@ const router = express.Router()
 
 router.use(authenticate)
 router.get('/', taskController.listTasks)
+router.get('/:id/comments', taskController.listComments)
+router.post('/:id/comments', taskController.createComment)
 router.get('/:id', taskController.getTask)
 router.post('/', authorize('Admin'), validateTask, taskController.createTask)
 router.put('/:id', validateTask, taskController.updateTask)

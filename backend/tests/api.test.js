@@ -7,6 +7,8 @@ const Upload = require('../models/Upload')
 const User = require('../models/User')
 const Team = require('../models/Team')
 const Project = require('../models/Project')
+const Activity = require('../models/Activity')
+const TaskComment = require('../models/TaskComment')
 const sanitizeAiText = require('../utils/sanitizeAiText')
 
 let server
@@ -16,6 +18,8 @@ let uploads
 let users
 let teams
 let projects
+let activities
+let comments
 let nextId
 
 const originalTaskMethods = {
@@ -26,12 +30,22 @@ const originalTaskMethods = {
   findOneAndDelete: Task.findOneAndDelete,
 }
 const originalUserMethods = {
+  find: User.find,
   findById: User.findById,
   findOne: User.findOne,
   create: User.create,
   countDocuments: User.countDocuments,
   findByIdAndUpdate: User.findByIdAndUpdate,
   findByIdAndDelete: User.findByIdAndDelete,
+}
+const originalActivityMethods = {
+  create: Activity.create,
+  find: Activity.find,
+  findOneAndUpdate: Activity.findOneAndUpdate,
+}
+const originalTaskCommentMethods = {
+  create: TaskComment.create,
+  find: TaskComment.find,
 }
 const originalTeamMethods = { find: Team.find, findById: Team.findById }
 const originalProjectMethods = { find: Project.find, findById: Project.findById }
@@ -68,6 +82,9 @@ function matchesFilter(document, filter) {
 }
 
 function mockUserModel() {
+  User.find = (filter) => ({
+    select: async () => users.filter((user) => matchesFilter(user, filter)),
+  })
   User.findById = async (id) => users.find((user) => user.id === id) || null
   User.findOne = (filter) => ({
     select: async () => users.find((user) => user.username === filter.username) || null,
@@ -79,7 +96,8 @@ function mockUserModel() {
       throw error
     }
 
-    const user = { id: createId(), role: 'Employee', isActive: true, ...data }
+    const id = createId()
+    const user = { id, _id: id, role: 'Employee', isActive: true, ...data }
     users.push(user)
     return user
   }
@@ -92,6 +110,61 @@ function mockUserModel() {
   User.findByIdAndDelete = async (id) => {
     const index = users.findIndex((entry) => entry.id === id)
     return index === -1 ? null : users.splice(index, 1)[0]
+  }
+}
+
+function mockActivityAndCommentModels() {
+  Activity.create = async (data) => {
+    if (activities.some((entry) => entry.eventKey === data.eventKey && entry.recipient === data.recipient)) {
+      const error = new Error('Duplicate activity')
+      error.code = 11000
+      throw error
+    }
+    const id = createId()
+    const activity = {
+      id,
+      _id: id,
+      createdAt: new Date(),
+      isRead: false,
+      ...data,
+      toObject() {
+        const record = { ...this }
+        delete record.toObject
+        return record
+      },
+    }
+    activities.push(activity)
+    return activity
+  }
+  Activity.find = (filter) => {
+    const result = activities.filter((activity) => matchesFilter(activity, filter))
+    const chain = {
+      populate() { return chain },
+      sort() { return chain },
+      limit: async () => result,
+      then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
+    }
+    return chain
+  }
+  Activity.findOneAndUpdate = async (filter, update) => {
+    const activity = activities.find((entry) => entry.id === filter._id && entry.recipient === filter.recipient)
+    if (activity) Object.assign(activity, update)
+    return activity || null
+  }
+  TaskComment.create = async (data) => {
+    const id = createId()
+    const comment = { id, _id: id, createdAt: new Date(), ...data }
+    comments.push(comment)
+    return comment
+  }
+  TaskComment.find = (filter) => {
+    const result = comments.filter((comment) => String(comment.task) === String(filter.task))
+    const chain = {
+      populate() { return chain },
+      sort() { return chain },
+      then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
+    }
+    return chain
   }
 }
 
@@ -229,11 +302,14 @@ before(async () => {
   users = []
   teams = []
   projects = []
+  activities = []
+  comments = []
   nextId = 0
   mockUserModel()
   mockTeamProjectModels()
   mockTaskModel()
   mockUploadModel()
+  mockActivityAndCommentModels()
   server = createApp().listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   baseUrl = `http://127.0.0.1:${server.address().port}`
@@ -248,6 +324,8 @@ after(async () => {
   Object.assign(Team, originalTeamMethods)
   Object.assign(Project, originalProjectMethods)
   Object.assign(Upload, originalUploadMethods)
+  Object.assign(Activity, originalActivityMethods)
+  Object.assign(TaskComment, originalTaskCommentMethods)
   cloudinary.uploader.upload_stream = originalCloudinaryUploadStream
   delete process.env.JWT_SECRET
   delete process.env.CLOUDINARY_CLOUD_NAME
@@ -683,6 +761,7 @@ test('normalizes lowercase Admin roles for login and Admin-only user lookups', a
       role: 'Admin',
     }),
   })
+
   assert.equal(loginResponse.status, 200)
   assert.equal((await loginResponse.json()).user.role, 'Admin')
 
@@ -692,6 +771,138 @@ test('normalizes lowercase Admin roles for login and Admin-only user lookups', a
   })
   assert.equal(userResponse.status, 200)
   assert.equal((await userResponse.json()).role, 'Admin')
+})
+
+test('stores user-specific notifications and task comments', async () => {
+  const admin = await registerAccount('activity.admin', 'activity-admin@example.com')
+  setRole(admin, 'Admin')
+  const secondAdmin = await registerAccount('activity.admin2', 'activity-admin2@example.com')
+  setRole(secondAdmin, 'Admin')
+  const employee = await registerAccount('activity.employee', 'activity-employee@example.com')
+  const adminHeaders = {
+    Authorization: `Bearer ${admin.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const employeeHeaders = {
+    Authorization: `Bearer ${employee.data.token}`,
+    'Content-Type': 'application/json',
+  }
+  const secondAdminHeaders = { Authorization: `Bearer ${secondAdmin.data.token}` }
+
+  const adminActivitiesResponse = await fetch(`${baseUrl}/api/activities`, { headers: adminHeaders })
+  const adminActivities = await adminActivitiesResponse.json()
+  assert.equal(adminActivitiesResponse.status, 200)
+  const userCreatedActivity = adminActivities.find((activity) => activity.type === 'user.created'
+    && activity.targetUser === employee.data.user.id)
+  assert.ok(userCreatedActivity)
+  assert.deepEqual(userCreatedActivity.details.map((detail) => detail.label), ['Changed by', 'User', 'Role', 'Status'])
+
+  const taskResponse = await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({
+      title: 'Review notification flow',
+      description: 'Validate the notification and comment lifecycle.',
+      assignee: 'Activity employee',
+      assignedTo: employee.data.user.id,
+      priority: 'Medium',
+      dueDate: '2026-12-10',
+      status: 'Pending',
+    }),
+  })
+  assert.equal(taskResponse.status, 201)
+  const task = await taskResponse.json()
+
+  const employeeNotificationsResponse = await fetch(`${baseUrl}/api/notifications`, { headers: employeeHeaders })
+  const employeeNotifications = await employeeNotificationsResponse.json()
+  const taskCreatedNotification = employeeNotifications.find((notification) => notification.type === 'task.created'
+    && notification.targetTask === task.id)
+  assert.ok(taskCreatedNotification)
+  assert.ok(taskCreatedNotification.details.some((detail) => detail.label === 'Due date'
+    && detail.value === '2026-12-10'))
+
+  const taskUpdateResponse = await fetch(`${baseUrl}/api/tasks/${task.id}`, {
+    method: 'PUT',
+    headers: adminHeaders,
+    body: JSON.stringify({ ...task, priority: 'High' }),
+  })
+  assert.equal(taskUpdateResponse.status, 200)
+  const updatedEmployeeNotifications = await fetch(`${baseUrl}/api/notifications`, { headers: employeeHeaders })
+  assert.ok((await updatedEmployeeNotifications.json()).some((notification) => notification.type === 'task.updated'
+    && notification.targetTask === task.id))
+
+  const employeeStatusResponse = await fetch(`${baseUrl}/api/tasks/${task.id}`, {
+    method: 'PUT',
+    headers: employeeHeaders,
+    body: JSON.stringify({ ...task, priority: 'High', status: 'In Progress' }),
+  })
+  assert.equal(employeeStatusResponse.status, 200)
+  const adminTaskNotificationsResponse = await fetch(`${baseUrl}/api/notifications`, { headers: adminHeaders })
+  const adminTaskNotifications = await adminTaskNotificationsResponse.json()
+  const employeeChange = adminTaskNotifications.find((notification) => notification.type === 'task.updated'
+    && notification.targetTask === task.id
+    && notification.details.some((detail) => detail.label === 'Changed by'
+      && detail.value.includes(employee.data.user.name)))
+  assert.ok(employeeChange)
+  assert.ok(employeeChange.message.startsWith(`${employee.data.user.name}:`))
+  assert.ok(employeeChange.details.some((detail) => detail.label === 'Change'
+    && detail.value === 'Status changed from Pending to In Progress'))
+
+  const commentResponse = await fetch(`${baseUrl}/api/tasks/${task.id}/comments`, {
+    method: 'POST',
+    headers: employeeHeaders,
+    body: JSON.stringify({ body: 'I have started the review.' }),
+  })
+  assert.equal(commentResponse.status, 201)
+  assert.equal((await commentResponse.json()).body, 'I have started the review.')
+
+  const commentNotificationsResponse = await fetch(`${baseUrl}/api/notifications`, { headers: adminHeaders })
+  const commentNotifications = await commentNotificationsResponse.json()
+  const commentNotification = commentNotifications.find((notification) => notification.type === 'task.comment_added')
+  assert.ok(commentNotification)
+
+  const markReadResponse = await fetch(`${baseUrl}/api/notifications/${commentNotification.id}/read`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+  })
+  assert.equal(markReadResponse.status, 200)
+  assert.equal((await markReadResponse.json()).isRead, true)
+
+  const forbiddenReadResponse = await fetch(`${baseUrl}/api/notifications/${commentNotification.id}/read`, {
+    method: 'PATCH',
+    headers: employeeHeaders,
+  })
+  assert.equal(forbiddenReadResponse.status, 404)
+
+  const deactivateResponse = await fetch(`${baseUrl}/api/users/${employee.data.user.id}`, {
+    method: 'PUT',
+    headers: adminHeaders,
+    body: JSON.stringify({ isActive: false }),
+  })
+  assert.equal(deactivateResponse.status, 200)
+  const deactivatedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: 'activity.employee',
+      password: 'secure-password-123',
+      role: 'Employee',
+    }),
+  })
+  assert.equal(deactivatedLogin.status, 403)
+  assert.match((await deactivatedLogin.json()).error, /contact your workspace administrator/i)
+
+  const wrongPasswordLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'activity.employee', password: 'wrong-password', role: 'Employee' }),
+  })
+  assert.equal(wrongPasswordLogin.status, 401)
+  assert.equal((await wrongPasswordLogin.json()).error, 'Invalid username or password.')
+
+  const latestAdminActivities = await fetch(`${baseUrl}/api/activities`, { headers: secondAdminHeaders })
+  assert.ok((await latestAdminActivities.json()).some((activity) => activity.type === 'user.deactivated'
+    && activity.targetUser === employee.data.user.id))
 })
 
 test('AI task suggestions are available to authenticated users and validate prompts and Gemini configuration', async () => {

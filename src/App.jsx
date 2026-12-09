@@ -35,6 +35,7 @@ import { useAuth } from '@/lib/authContext'
 import { suggestTask, summarizeTask } from '@/lib/ai'
 import { createTask, deleteTask, getTask, getTasks, updateTask } from '@/lib/tasks'
 import { uploadFile } from '@/lib/uploads'
+import { ActivityFeed, NotificationCenter, TaskComments } from '@/components/ActivityNotifications'
 import AdminProjectsPage from '@/pages/AdminProjectsPage'
 import AdminTeamsPage from '@/pages/AdminTeamsPage'
 import EmployeeTeamProjectsPage from '@/pages/EmployeeTeamProjectsPage'
@@ -531,7 +532,10 @@ function WorkspaceLayout({ children, title, description }) {
         <header className="workspace-topbar">
           <button type="button" className="workspace-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={20} /></button>
           <div className="workspace-breadcrumb"><span>Workspace</span><span>/</span><strong>{title}</strong></div>
-          <div className="user-avatar" aria-label={`${user?.name || 'User'} - ${user?.role || 'Employee'}`}>{user?.name?.slice(0, 2).toUpperCase() || 'PW'}</div>
+          <div className="workspace-topbar-actions">
+            <NotificationCenter />
+            <div className="user-avatar" aria-label={`${user?.name || 'User'} - ${user?.role || 'Employee'}`}>{user?.name?.slice(0, 2).toUpperCase() || 'PW'}</div>
+          </div>
         </header>
         <div className="workspace-content">
           <div className="workspace-page-heading"><div><p className="eyebrow"><span className="eyebrow-line" /> YOUR TEAM, IN SYNC</p><h1>{title}</h1><p>{description}</p></div></div>
@@ -670,6 +674,7 @@ function DashboardPage({ role }) {
           </CardContent>
         </Card>
       </div>
+      <ActivityFeed />
     </WorkspaceLayout>
   )
 }
@@ -1048,6 +1053,7 @@ function TaskDetailsPage() {
           </div>
         </CardContent>
       </Card>
+      <Card className="task-comments-card"><CardContent><TaskComments taskId={taskId} /></CardContent></Card>
     </WorkspaceLayout>
   )
 }

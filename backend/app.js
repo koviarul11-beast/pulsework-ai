@@ -10,7 +10,9 @@ const userRoutes = require('./routes/userRoutes')
 const teamRoutes = require('./routes/teamRoutes')
 const projectRoutes = require('./routes/projectRoutes')
 const dashboardRoutes = require('./routes/dashboardRoutes')
+const activityRoutes = require('./routes/activityRoutes')
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler')
+const requestLogger = require('./middleware/requestLogger')
 
 function createApp() {
   const app = express()
@@ -19,6 +21,7 @@ function createApp() {
   app.use(corsMiddleware)
   app.use(cookieParser())
   app.use(express.json({ limit: '10kb' }))
+  app.use(requestLogger)
 
   app.get('/', (_req, res) => {
     res.json({
@@ -41,6 +44,7 @@ function createApp() {
   app.use('/api/teams', teamRoutes)
   app.use('/api/projects', projectRoutes)
   app.use('/api/dashboard', dashboardRoutes)
+  app.use('/api', activityRoutes)
   app.use(notFoundHandler)
   app.use(errorHandler)
 
