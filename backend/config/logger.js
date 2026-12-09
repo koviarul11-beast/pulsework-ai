@@ -34,9 +34,10 @@ const logger = winston.createLogger({
   exitOnError: false,
 })
 
-if (process.env.NODE_ENV !== 'production') {
-  logger.add(new winston.transports.Console({
-    format: winston.format.combine(
+logger.add(new winston.transports.Console({
+  format: process.env.NODE_ENV === 'production'
+    ? winston.format.json()
+    : winston.format.combine(
       winston.format.colorize(),
       winston.format.timestamp(),
       winston.format.printf(({ timestamp, level, message, ...metadata }) => {
@@ -44,7 +45,6 @@ if (process.env.NODE_ENV !== 'production') {
         return `${timestamp} ${level}: ${message}${details}`
       }),
     ),
-  }))
-}
+}))
 
 module.exports = logger
