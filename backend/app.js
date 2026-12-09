@@ -1,4 +1,7 @@
 const express = require('express')
+const fs = require('fs')
+const mongoose = require('mongoose')
+const path = require('path')
 const cookieParser = require('cookie-parser')
 const corsMiddleware = require('./config/corsConfig')
 const helmetMiddleware = require('./config/helmetConfig')
@@ -23,6 +26,11 @@ function createApp() {
   app.use(express.json({ limit: '10kb' }))
   app.use(requestLogger)
 
+  const frontendBuild = path.join(__dirname, '..', 'dist')
+  const hasFrontendBuild = process.env.NODE_ENV === 'production'
+    && fs.existsSync(path.join(frontendBuild, 'index.html'))
+  if (hasFrontendBuild) app.use(express.static(frontendBuild))
+
   app.get('/', (_req, res) => {
     res.json({
       message: 'Pulseworks API is running.',
@@ -34,7 +42,10 @@ function createApp() {
   })
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok' })
+    res.json({
+      status: 'ok',
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    })
   })
   app.use('/api/auth', authRoutes)
   app.use('/api/tasks', taskRoutes)
@@ -45,6 +56,14 @@ function createApp() {
   app.use('/api/projects', projectRoutes)
   app.use('/api/dashboard', dashboardRoutes)
   app.use('/api', activityRoutes)
+
+  if (hasFrontendBuild) {
+    app.get('/{*path}', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next()
+      return res.sendFile(path.join(frontendBuild, 'index.html'))
+    })
+  }
+
   app.use(notFoundHandler)
   app.use(errorHandler)
 

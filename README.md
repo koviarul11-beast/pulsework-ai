@@ -35,6 +35,28 @@ You need Node.js and a MongoDB server (local MongoDB or MongoDB Atlas).
 
 Run backend tests with `Set-Location .\backend; npm test`. Run frontend checks from the project folder with `npm run lint` and `npm run build`.
 
+## Run with Docker
+
+Build the full-stack image from the `Pulsework-ai` project directory:
+
+```powershell
+docker build -t pulseworks-ai .
+```
+
+Run it with a reachable MongoDB instance and a strong JWT secret:
+
+```powershell
+docker run --name pulseworks-ai -p 5000:5000 `
+  -e NODE_ENV=production `
+  -e PORT=5000 `
+  -e MONGO_URI="your-mongodb-connection-string" `
+  -e JWT_SECRET="your-random-secret-of-at-least-32-characters" `
+  -e FRONTEND_ORIGIN="http://localhost:5000" `
+  pulseworks-ai
+```
+
+Open `http://localhost:5000`. The same container serves the built frontend, API, and Socket.IO notifications. Set Cloudinary and Gemini environment variables as needed. Do not put production secrets in the image or commit them to the repository. MongoDB can run separately or be provided by MongoDB Atlas; `localhost` inside the container refers to the container itself.
+
 ## Deploy with Vercel
 
 1. Import this `Pulsework-ai` project in Vercel.
@@ -50,6 +72,14 @@ Run backend tests with `Set-Location .\backend; npm test`. Run frontend checks f
    - `GEMINI_API_KEY` when AI task suggestions are required
 
 The cookie and API configuration are same-origin on Vercel. MongoDB Atlas Network Access must allow Vercel connections. The real-time Socket.IO notification server is not supported by Vercel's serverless functions; deploy the backend on a persistent Node host if live notifications must remain real-time.
+
+## Deploy the backend to Render
+
+The root `render.yaml` defines the backend as a persistent Render web service. In Render, create a **Blueprint** from the repository containing `Pulsework-ai/render.yaml`, then provide the Atlas `MONGO_URI` when prompted. Render generates `JWT_SECRET`; the frontend origin is preconfigured for the production Vercel URL. Add `GEMINI_API_KEY` and the Cloudinary credentials in the Render service environment if those features are needed.
+
+After Render creates the service, copy its public URL (for example, `https://pulseworks-api.onrender.com`) and set the Vercel project's `VITE_API_URL` environment variable to `https://<your-render-service>.onrender.com/api`. Redeploy the Vercel frontend so the new API URL is included in its build. The Render backend supports the persistent Socket.IO connection.
+
+In Atlas Network Access, allow connections from Render's outbound IP addresses when available; otherwise, `0.0.0.0/0` permits access from anywhere, so use a strong database password and a database user restricted to the application database.
 
 Public registration creates an Employee account. To enable the first Admin, register that account and run `npm run make-admin -- your-username` from `backend/`. Admins can then grant Admin access to other accounts from `/admin/users`.
 
