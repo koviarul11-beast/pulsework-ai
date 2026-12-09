@@ -35,6 +35,22 @@ You need Node.js and a MongoDB server (local MongoDB or MongoDB Atlas).
 
 Run backend tests with `Set-Location .\backend; npm test`. Run frontend checks from the project folder with `npm run lint` and `npm run build`.
 
+## Deploy with Vercel
+
+1. Import this `Pulsework-ai` project in Vercel.
+2. Leave the framework preset as Vite. The included `vercel.json` installs the backend dependencies, builds the frontend, and routes `/api/*` to the Express serverless function.
+3. Set these Vercel project environment variables:
+
+   - `MONGO_URI` — MongoDB Atlas connection string
+   - `JWT_SECRET` — random value of at least 32 characters
+   - `FRONTEND_ORIGIN` — production Vercel URL, for example `https://pulsework-ai.vercel.app`
+   - `VITE_API_URL=/api`
+   - `NODE_ENV=production`
+   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` when uploads are required
+   - `GEMINI_API_KEY` when AI task suggestions are required
+
+The cookie and API configuration are same-origin on Vercel. MongoDB Atlas Network Access must allow Vercel connections. The real-time Socket.IO notification server is not supported by Vercel's serverless functions; deploy the backend on a persistent Node host if live notifications must remain real-time.
+
 Public registration creates an Employee account. To enable the first Admin, register that account and run `npm run make-admin -- your-username` from `backend/`. Admins can then grant Admin access to other accounts from `/admin/users`.
 
 ## API

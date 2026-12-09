@@ -19,8 +19,9 @@ function readCookie(cookieHeader, name) {
 
 function initializeSocketServer(httpServer) {
   const frontendOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173'
+  const allowedOrigins = frontendOrigin.split(',').map((origin) => origin.trim()).filter(Boolean)
   socketServer = new Server(httpServer, {
-    cors: { origin: frontendOrigin, credentials: true, methods: ['GET', 'POST'] },
+    cors: { origin: allowedOrigins, credentials: true, methods: ['GET', 'POST'] },
   })
 
   socketServer.use(async (socket, next) => {
