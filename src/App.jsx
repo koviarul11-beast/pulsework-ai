@@ -355,7 +355,10 @@ function LoginPage() {
       setMessage('You’re signed in. Your workspace is ready.')
       navigate(data.user.role === 'Admin' ? '/admin' : '/employee', { replace: true })
     } catch (error) {
-      setAuthError(error.response?.data?.error || 'Sign in failed. Check your connection and try again.')
+      setAuthError(
+        error.response?.data?.error
+        || (error.code === 'ERR_NETWORK' ? 'The API is unreachable. Check the deployment URL and try again.' : 'Sign in failed. Please try again.')
+      )
     }
   }
 
@@ -410,7 +413,10 @@ function RegisterPage() {
       setUser(data.user)
       navigate('/employee', { replace: true })
     } catch (error) {
-      setAuthError(error.response?.data?.error || 'Your account could not be created. Check your connection and try again.')
+      setAuthError(
+        error.response?.data?.error
+        || (error.code === 'ERR_NETWORK' ? 'The API is unreachable. Check the deployment URL and try again.' : 'Your account could not be created. Please try again.')
+      )
     }
   }
 

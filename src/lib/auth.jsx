@@ -33,8 +33,13 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!user?.id) return undefined
 
-    const apiUrl = new URL(api.defaults.baseURL, window.location.origin)
-    const connection = io(apiUrl.origin, { withCredentials: true })
+    const apiBaseUrl = String(api.defaults.baseURL || '/api')
+    const apiUrl = new URL(apiBaseUrl, window.location.origin)
+    const connection = io(apiUrl.origin, {
+      withCredentials: true,
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+    })
     const handleConnect = () => setSocket(connection)
     const handleDisconnect = () => setSocket((current) => current === connection ? null : current)
     connection.on('connect', handleConnect)

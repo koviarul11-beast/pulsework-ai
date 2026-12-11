@@ -10,7 +10,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: FRONTEND_ORIGIN
-        value: https://pulsework-ai-eta.vercel.app
+        value: https://pulsework-ai-eta.vercel.app,https://pulse-work-ai-five.vercel.app
       - key: MONGO_URI
         sync: false
       - key: JWT_SECRET

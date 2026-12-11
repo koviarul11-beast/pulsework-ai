@@ -5,8 +5,9 @@ const allowedOrigins = frontendOrigin.split(',').map((origin) => origin.trim()).
 
 module.exports = cors({
   origin(requestOrigin, callback) {
-    if (!requestOrigin) return callback(null, false)
-    return callback(null, allowedOrigins.includes(requestOrigin))
+    if (!requestOrigin) return callback(null, true)
+    if (allowedOrigins.includes(requestOrigin)) return callback(null, true)
+    return callback(null, false)
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
