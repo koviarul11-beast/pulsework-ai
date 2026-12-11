@@ -80,7 +80,12 @@ async function login(req, res) {
     return res.status(429).json({ error: 'Too many unsuccessful login attempts. Try again in 1 hour.' })
   }
 
-  const user = await User.findOne({ username }).select('+passwordHash')
+  const user = await User.findOne({
+    $or: [
+      { username },
+      { email: username },
+    ],
+  }).select('+passwordHash')
 
   if (!user || !(await bcrypt.compare(password, user.passwordHash))
     || (role && role !== effectiveRole(user.role))) {

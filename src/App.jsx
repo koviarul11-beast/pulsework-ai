@@ -57,7 +57,7 @@ const taskSchema = z.object({
 })
 
 const loginSchema = z.object({
-  username: z.string().trim().min(3, 'Enter your username.'),
+  username: z.string().trim().min(3, 'Enter your username or email.'),
   password: z.string().min(8, 'Password must be at least 8 characters.'),
   role: z.enum(['Admin', 'Employee'], { error: 'Choose your account role.' }),
 })
@@ -371,12 +371,12 @@ function LoginPage() {
           <FormError>{errors.role?.message}</FormError>
         </div>
         <div className="field-group">
-          <Label htmlFor="login-username">Username</Label>
-          <div className="input-with-icon"><Mail size={17} /><Input id="login-username" placeholder="Your username" autoComplete="username" aria-invalid={Boolean(errors.username)} {...register('username')} /></div>
+          <Label htmlFor="login-username">Username or email</Label>
+          <div className="input-with-icon"><Mail size={17} /><Input id="login-username" placeholder="Your username or email" autoComplete="username" aria-invalid={Boolean(errors.username)} {...register('username')} /></div>
           <FormError>{errors.username?.message}</FormError>
         </div>
         <div className="field-group">
-          <div className="field-label-row"><Label htmlFor="login-password">Password</Label><Link to="/forgot-password">Forgot password?</Link></div>
+          <div className="field-label-row"><Label htmlFor="login-password">Password</Label></div>
           <div className="input-with-icon"><LockKeyhole size={17} /><Input id="login-password" type="password" placeholder="Enter your password" autoComplete="current-password" aria-invalid={Boolean(errors.password)} {...register('password')} /></div>
           <FormError>{errors.password?.message}</FormError>
         </div>
@@ -456,38 +456,6 @@ function RegisterPage() {
         <p className="terms-note">By creating an account, you agree to keep things thoughtful and respectful.</p>
       </form>
     </AuthLayout>
-  )
-}
-
-function ForgotPasswordPage() {
-  const [sent, setSent] = useState(false)
-  const { register, handleSubmit, formState: { errors } } = useForm({
-    resolver: zodResolver(z.object({ email: z.email({ error: 'Enter a valid email address.' }) })),
-  })
-  return (
-    <main className="forgot-page">
-      <Brand />
-      <Card className="forgot-card">
-        <CardContent>
-          <span className="auth-kicker">ACCOUNT SUPPORT</span>
-          <h1>Reset your password</h1>
-          <p>Enter your email and we’ll send you a link to reset your password.</p>
-          {sent ? (
-            <p className="form-success" role="status">If an account exists for that email, a reset link is on its way.</p>
-          ) : (
-            <form className="auth-form" onSubmit={handleSubmit(() => setSent(true))} noValidate>
-              <div className="field-group">
-                <Label htmlFor="reset-email">Email address</Label>
-                <Input id="reset-email" type="email" placeholder="you@company.com" {...register('email')} />
-                <FormError>{errors.email?.message}</FormError>
-              </div>
-              <Button className="auth-submit" type="submit">Send reset link <ArrowRight size={16} /></Button>
-            </form>
-          )}
-          <Link className="back-link" to="/login">Back to sign in</Link>
-        </CardContent>
-      </Card>
-    </main>
   )
 }
 
@@ -1600,7 +1568,6 @@ function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/dashboard" element={<RequireAuth><DashboardRedirect /></RequireAuth>} />
           <Route path="/admin" element={<RequireAuth roles={['Admin']}><AdminDashboardPage /></RequireAuth>} />
           <Route path="/admin/users" element={<RequireAuth roles={['Admin']}><AdminUsersPage /></RequireAuth>} />

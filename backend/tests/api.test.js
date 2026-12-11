@@ -107,7 +107,14 @@ function mockUserModel() {
   }
   User.findById = async (id) => users.find((user) => user.id === id) || null
   User.findOne = (filter) => ({
-    select: async () => users.find((user) => user.username === filter.username) || null,
+    select: async () => users.find((user) =>
+      filter.username
+        ? user.username === filter.username
+        : filter.$or?.some((condition) =>
+          (condition.username && user.username === condition.username)
+          || (condition.email && user.email === condition.email)
+        )
+    ) || null,
   })
   User.create = async (data) => {
     if (users.some((user) => user.username === data.username || user.email === data.email)) {
@@ -425,6 +432,13 @@ test('registers users with a hashed password and authenticates them', async () =
   assert.equal(loginResponse.status, 200)
   assert.equal(loginResponse.headers.get('set-cookie').includes('HttpOnly'), true)
   assert.equal(Object.hasOwn(await loginResponse.json(), 'token'), false)
+
+  const emailLoginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'USER@EXAMPLE.COM', password: 'secure-password-123' }),
+  })
+  assert.equal(emailLoginResponse.status, 200)
 
   const meResponse = await fetch(`${baseUrl}/api/auth/me`, {
     headers: { Cookie: `pulseworks_token=${data.token}` },

@@ -115,7 +115,7 @@ The task creation form includes an optional AI drafting helper. Describe a task,
 ## Frontend pages
 
 - `/` — landing page
-- `/login`, `/register`, `/forgot-password` — account UI
+- `/login`, `/register` — account UI
 - `/admin` — Admin dashboard and task controls
 - `/admin/users` — Admin-only account role and activation management
 - `/admin/teams` — Admin-only team creation and membership management

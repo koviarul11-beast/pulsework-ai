@@ -150,13 +150,6 @@ button { cursor: pointer; }
 .auth-mobile-brand { display: none; }
 .auth-input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .terms-note { margin: -4px 0 0; color: #9a9089; font-size: 9px; line-height: 1.5; text-align: center; }
-.forgot-page { display: flex; min-height: 100vh; flex-direction: column; align-items: center; justify-content: center; gap: 40px; padding: 30px 20px; background: #f8f3ee; }
-.forgot-page > .brand { align-self: center; }
-.forgot-card { width: min(420px, 100%); }
-.forgot-card > .app-card-content { padding: 37px; }
-.forgot-card h1 { margin: 11px 0; font-family: Georgia, serif; font-size: 29px; font-weight: 500; }
-.forgot-card > .app-card-content > p:not(.form-success) { margin: 0 0 24px; color: #857c76; font-size: 12px; line-height: 1.7; }
-.back-link { display: block; margin-top: 22px; color: #a96d61; font-size: 11px; font-weight: 600; text-align: center; }
 
 .workspace { display: flex; min-height: 100vh; background: #faf8f5; }
 .workspace-sidebar { position: fixed; z-index: 5; top: 0; bottom: 0; left: 0; display: flex; width: 246px; flex-direction: column; padding: 27px 18px 20px; border-right: 1px solid #eee8e2; background: #fffdfa; }

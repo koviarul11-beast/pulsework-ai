@@ -39,7 +39,7 @@ function validateLogin(req, res, next) {
   const { username, password, role } = req.body ?? {}
 
   if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
-    return res.status(400).json({ error: 'Username and password are required.' })
+    return res.status(400).json({ error: 'Username or email and password are required.' })
   }
   if (Buffer.byteLength(password, 'utf8') > 72) {
     return res.status(400).json({ error: 'Invalid username or password.' })
