@@ -24,7 +24,11 @@ async function listUsers(req, res) {
   if (req.user.role !== 'Admin') {
     return res.status(403).json({ error: 'You do not have permission to view user records.' })
   }
-  if (req.user.role === 'Admin' && req.query.role) filter.role = req.query.role
+  if (req.user.role === 'Admin' && req.query.role) {
+    filter.role = req.query.role === 'Admin'
+      ? { $in: ['Admin', 'admin'] }
+      : req.query.role
+  }
   if (req.user.role === 'Admin' && req.query.active !== undefined) filter.isActive = req.query.active === 'true'
   if (req.query.search) {
     const search = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

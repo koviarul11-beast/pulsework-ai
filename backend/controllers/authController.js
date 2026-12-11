@@ -1,12 +1,20 @@
 const bcrypt = require('bcryptjs')
+const { createHash } = require('crypto')
 const jwt = require('jsonwebtoken')
 const User = require('../models/User')
+const LoginAttempt = require('../models/LoginAttempt')
 const { getJwtSecret } = require('../config/authConfig')
 const effectiveRole = require('../utils/effectiveRole')
 const createActivity = require('../utils/createActivity')
 const { disconnectUserSockets } = require('../utils/socketServer')
 
 const passwordRounds = 12
+const maxFailedLoginAttempts = 3
+const loginLockoutDurationMs = 60 * 60 * 1000
+
+function getUsernameKey(username) {
+  return createHash('sha256').update(username.toLowerCase()).digest('hex')
+}
 
 function createToken(user) {
   return jwt.sign({ sub: user.id }, getJwtSecret(), { expiresIn: '7d' })
@@ -62,12 +70,42 @@ async function register(req, res) {
 
 async function login(req, res) {
   const { username, password, role } = req.authInput
+  const usernameKey = getUsernameKey(username)
+  const now = Date.now()
+  const attempt = await LoginAttempt.findOne({ usernameKey })
+  const lockedUntil = attempt?.lockedUntil ? new Date(attempt.lockedUntil).getTime() : 0
+
+  if (lockedUntil > now) {
+    res.set('Retry-After', String(Math.ceil((lockedUntil - now) / 1000)))
+    return res.status(429).json({ error: 'Too many unsuccessful login attempts. Try again in 1 hour.' })
+  }
+
   const user = await User.findOne({ username }).select('+passwordHash')
 
   if (!user || !(await bcrypt.compare(password, user.passwordHash))
     || (role && role !== effectiveRole(user.role))) {
+    const updatedAttempt = await LoginAttempt.findOneAndUpdate(
+      { usernameKey },
+      {
+        $inc: { failedAttempts: 1 },
+        $setOnInsert: { usernameKey },
+      },
+      { new: true, upsert: true },
+    )
+    if (updatedAttempt.failedAttempts >= maxFailedLoginAttempts) {
+      const newLockedUntil = new Date(Date.now() + loginLockoutDurationMs)
+      await LoginAttempt.findOneAndUpdate(
+        { usernameKey },
+        { $set: { failedAttempts: 0, lockedUntil: newLockedUntil } },
+        { new: true },
+      )
+      res.set('Retry-After', String(Math.ceil(loginLockoutDurationMs / 1000)))
+      return res.status(429).json({ error: 'Too many unsuccessful login attempts. Try again in 1 hour.' })
+    }
     return res.status(401).json({ error: 'Invalid username or password.' })
   }
+  await LoginAttempt.deleteOne({ usernameKey })
+
   if (user.isActive === false) {
     return res.status(403).json({
       error: 'Your account has been deactivated. Please contact your workspace administrator for assistance.',

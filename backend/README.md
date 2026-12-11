@@ -94,6 +94,8 @@ AI task suggestions and summaries are available to all authenticated users; the 
 
 Registration and login set an HttpOnly `pulseworks_token` cookie; the JWT is not returned in JSON or exposed to frontend JavaScript. Browser requests use credentials. The API also accepts bearer tokens for compatible non-browser clients that already have a valid JWT. Passwords are stored as bcrypt hashes and never returned by the API; JWTs expire after seven days.
 
+Three failed login attempts for a username trigger a one-hour lockout, including attempts with an unknown username. A successful login clears that username's failed-attempt record. Lockout records store a hashed username key and expire after 24 hours.
+
 The Socket.IO endpoint shares the API server and authenticates the same HttpOnly JWT cookie. Connected accounts join private user rooms and their team rooms. Relevant activity is written per recipient to the `activities` collection before it is emitted as a `notification` socket event. Signing out disconnects the browser socket; activity history and unread notification state are available through the endpoints above.
 
 Helmet security headers are enabled for all responses. CORS permits only the configured frontend origin and the GET, POST, PUT, PATCH, and DELETE methods. Browser preflight requests are handled by the CORS middleware.

@@ -5,6 +5,7 @@ const cloudinary = require('cloudinary').v2
 const Task = require('../models/Task')
 const Upload = require('../models/Upload')
 const User = require('../models/User')
+const LoginAttempt = require('../models/LoginAttempt')
 const Team = require('../models/Team')
 const Project = require('../models/Project')
 const Activity = require('../models/Activity')
@@ -16,6 +17,7 @@ let baseUrl
 let tasks
 let uploads
 let users
+let loginAttempts
 let teams
 let projects
 let activities
@@ -37,6 +39,11 @@ const originalUserMethods = {
   countDocuments: User.countDocuments,
   findByIdAndUpdate: User.findByIdAndUpdate,
   findByIdAndDelete: User.findByIdAndDelete,
+}
+const originalLoginAttemptMethods = {
+  findOne: LoginAttempt.findOne,
+  findOneAndUpdate: LoginAttempt.findOneAndUpdate,
+  deleteOne: LoginAttempt.deleteOne,
 }
 const originalActivityMethods = {
   create: Activity.create,
@@ -70,6 +77,7 @@ function matchesFilter(document, filter) {
         const values = Array.isArray(document[key]) ? document[key] : [document[key]]
         return values.some((entry) => String(entry) === String(candidate))
       })
+
     }
     if (value && typeof value === 'object' && '$regex' in value) {
       return new RegExp(value.$regex, value.$options).test(document[key] || '')
@@ -82,9 +90,21 @@ function matchesFilter(document, filter) {
 }
 
 function mockUserModel() {
-  User.find = (filter) => ({
-    select: async () => users.filter((user) => matchesFilter(user, filter)),
-  })
+  User.find = (filter) => {
+    let results = users.filter((user) => matchesFilter(user, filter))
+    const query = {
+      select: async () => results,
+      sort() { return query },
+      skip(amount) {
+        results = results.slice(amount)
+        return query
+      },
+      limit(amount) {
+        return Promise.resolve(results.slice(0, amount))
+      },
+    }
+    return query
+  }
   User.findById = async (id) => users.find((user) => user.id === id) || null
   User.findOne = (filter) => ({
     select: async () => users.find((user) => user.username === filter.username) || null,
@@ -110,6 +130,25 @@ function mockUserModel() {
   User.findByIdAndDelete = async (id) => {
     const index = users.findIndex((entry) => entry.id === id)
     return index === -1 ? null : users.splice(index, 1)[0]
+  }
+}
+
+function mockLoginAttemptModel() {
+  LoginAttempt.findOne = async (filter) => loginAttempts.find((attempt) => attempt.usernameKey === filter.usernameKey) || null
+  LoginAttempt.findOneAndUpdate = async (filter, update, options = {}) => {
+    let attempt = loginAttempts.find((entry) => entry.usernameKey === filter.usernameKey)
+    if (!attempt && options.upsert) {
+      attempt = { usernameKey: filter.usernameKey, failedAttempts: 0, lockedUntil: null }
+      loginAttempts.push(attempt)
+    }
+    if (!attempt) return null
+    if (update.$inc?.failedAttempts) attempt.failedAttempts += update.$inc.failedAttempts
+    if (update.$set) Object.assign(attempt, update.$set)
+    return attempt
+  }
+  LoginAttempt.deleteOne = async (filter) => {
+    const index = loginAttempts.findIndex((attempt) => attempt.usernameKey === filter.usernameKey)
+    if (index >= 0) loginAttempts.splice(index, 1)
   }
 }
 
@@ -300,12 +339,14 @@ before(async () => {
   tasks = []
   uploads = []
   users = []
+  loginAttempts = []
   teams = []
   projects = []
   activities = []
   comments = []
   nextId = 0
   mockUserModel()
+  mockLoginAttemptModel()
   mockTeamProjectModels()
   mockTaskModel()
   mockUploadModel()
@@ -321,6 +362,7 @@ after(async () => {
   })
   Object.assign(Task, originalTaskMethods)
   Object.assign(User, originalUserMethods)
+  Object.assign(LoginAttempt, originalLoginAttemptMethods)
   Object.assign(Team, originalTeamMethods)
   Object.assign(Project, originalProjectMethods)
   Object.assign(Upload, originalUploadMethods)
@@ -400,6 +442,38 @@ test('registers users with a hashed password and authenticates them', async () =
     body: JSON.stringify({ username: 'pulse.user', password: 'wrong-password' }),
   })
   assert.equal(incorrectPassword.status, 401)
+})
+
+test('locks login after three failed attempts and permits login after the lock expires', async () => {
+  await registerAccount('lockout.user', 'lockout-user@example.com')
+  const failedLogin = () => fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'lockout.user', password: 'wrong-password' }),
+  })
+
+  assert.equal((await failedLogin()).status, 401)
+  assert.equal((await failedLogin()).status, 401)
+  const thirdAttempt = await failedLogin()
+  assert.equal(thirdAttempt.status, 429)
+  assert.equal(thirdAttempt.headers.get('retry-after'), '3600')
+
+  const correctPasswordWhileLocked = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'lockout.user', password: 'secure-password-123' }),
+  })
+  assert.equal(correctPasswordWhileLocked.status, 429)
+
+  const attempt = loginAttempts.find((entry) => entry.lockedUntil)
+  attempt.lockedUntil = new Date(Date.now() - 1000)
+  const loginAfterLockExpires = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'lockout.user', password: 'secure-password-123' }),
+  })
+  assert.equal(loginAfterLockExpires.status, 200)
+  assert.equal(loginAttempts.includes(attempt), false)
 })
 
 test('requires authentication and scopes task data to the signed-in user', async () => {
@@ -771,6 +845,13 @@ test('normalizes lowercase Admin roles for login and Admin-only user lookups', a
   })
   assert.equal(userResponse.status, 200)
   assert.equal((await userResponse.json()).role, 'Admin')
+
+  const adminsResponse = await fetch(`${baseUrl}/api/users?role=Admin&active=true`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  assert.equal(adminsResponse.status, 200)
+  const admins = await adminsResponse.json()
+  assert.equal(admins.users.some((user) => user.id === account.data.user.id), true)
 })
 
 test('stores user-specific notifications and task comments', async () => {

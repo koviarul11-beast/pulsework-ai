@@ -81,6 +81,25 @@ After Render creates the service, copy its public URL (for example, `https://pul
 
 In Atlas Network Access, allow connections from Render's outbound IP addresses when available; otherwise, `0.0.0.0/0` permits access from anywhere, so use a strong database password and a database user restricted to the application database.
 
+## CI/CD
+
+The GitHub Actions workflow at `.github/workflows/ci-cd.yml` runs on pull requests and pushes to `main`. It:
+
+- installs and lints the React frontend
+- builds the Vite frontend
+- installs dependencies and runs the backend Node test suite
+- builds the full-stack Docker image
+- deploys the `main` branch to Vercel and Render after every CI job passes
+
+To enable deployment, configure these repository secrets in GitHub under **Settings → Secrets and variables → Actions**:
+
+- `VERCEL_TOKEN` — Vercel account token
+- `VERCEL_ORG_ID` — Vercel organization ID
+- `VERCEL_PROJECT_ID` — Vercel project ID
+- `RENDER_DEPLOY_HOOK_URL` — deploy hook URL created in the Render service
+
+Repository secrets are not required for pull request CI. A secret deployment step is skipped when its secret is absent. Configure the `production` GitHub environment to require an optional manual reviewer before production deployment.
+
 Public registration creates an Employee account. To enable the first Admin, register that account and run `npm run make-admin -- your-username` from `backend/`. Admins can then grant Admin access to other accounts from `/admin/users`.
 
 ## API
